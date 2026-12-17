@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lumo · Screen</title>
+<style>
+  html { background: black; }
+  body { margin: 0; }
+  img { position: fixed; inset: 0; width: 100%; height: 100%; dynamic-range-limit: no-limit; }
+  nav {
+    position: fixed; top: calc(16px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right));
+    display: flex; align-items: center; gap: 8px; color-scheme: dark;
+    font: 14px system-ui, sans-serif;
+  }
+  button, select, output {
+    background: #0009; color: white; border: 1px solid #fff6; border-radius: 24px;
+    cursor: pointer; opacity: .7; transition: opacity .2s; font: inherit;
+  }
+  button { display: grid; place-items: center; width: 48px; height: 48px; }
+  select { padding: 0 12px; height: 44px; }
+  output { position: absolute; top: 56px; right: 0; padding: 8px 14px; width: max-content; max-width: 75vw; cursor: default; }
+  nav :hover, nav :focus-visible { opacity: 1; }
+  :fullscreen { cursor: none; }
+  :fullscreen nav { display: none; }
+  :-webkit-full-screen nav { display: none; }
+</style>
+<div id="pixel"></div>
+<nav>
+  <select aria-label="Screen rendering" hidden>
+    <option value="0">SDR</option>
+    <option value="1">HDR PNG · 1×</option>
+    <option value="2">HDR PNG · 2×</option>
+    <option value="3">HDR PNG · 3×</option>
+    <option value="4">HDR PNG · 4×</option>
+  </select>
+  <output hidden></output>
+  <button aria-label="Enter fullscreen" title="Enter fullscreen">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/>
+    </svg>
+  </button>
+</nav>
+<script>
+  const root = document.documentElement;
+  const button = document.querySelector("button");
+  const enter = root.requestFullscreen || root.webkitRequestFullscreen;
+  if (!enter) button.style.display = "none";
+  button.onclick = () => enter.call(root);
+  root.onclick = event => {
+    if (event.target.closest("nav")) return;
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (document.webkitFullscreenElement) document.webkitExitFullscreen();
+  };
+
+  const mode = document.querySelector("select");
+  const notice = document.querySelector("output");
+  const pixel = document.querySelector("#pixel");
+  const hdr = matchMedia("(dynamic-range: high)");
+  const key = "lumo.render." + location.pathname;
+  let color = "#000000";
+  let encode, pending;
+
+  function render() {
+    root.style.backgroundColor = color;
+    if (!encode || !Number(mode.value) || color === "#000000") {
+      pending = null;
+      pixel.replaceChildren();
+      return;
+    }
+    // Keep at most one decode in flight and skip intermediate updates.
+    if (pending) return;
+    const frame = color;
+    const image = pending = new Image();
+    image.alt = "";
+    image.onload = () => {
+      if (pending !== image) return;
+      pending = null;
+      pixel.replaceChildren(image);
+      if (frame !== color) render();
+    };
+    image.onerror = () => {
+      if (pending !== image) return;
+      mode.value = "0";
+      setMode();
+      notice.textContent = "PNG decoding failed. Using SDR.";
+      notice.hidden = false;
+    };
+    image.src = encode(frame, Number(mode.value));
+  }
+
+  function setMode() {
+    pending = null;
+    notice.hidden = hdr.matches || !Number(mode.value);
+    notice.textContent = "HDR display not detected. Colors may look different.";
+    try { localStorage.setItem(key, mode.value); } catch {}
+    render();
+  }
+
+  const colors = new EventSource(location.pathname + "/color");
+  colors.onmessage = event => { color = event.data; render(); };
+  colors.onerror = () => { color = "#000000"; render(); };
+</script>
+<script type="module">
+  import { hdrPng } from "/hdr.mjs";
+  encode = hdrPng;
+  mode.hidden = false;
+  mode.onchange = setMode;
+  hdr.onchange = () => {
+    if (!hdr.matches) mode.value = "0";
+    setMode();
+  };
+  try { mode.value = localStorage.getItem(key) || "0"; } catch {}
+  if (!mode.value) mode.value = "0";
+  setMode();
+</script>
+</html>
