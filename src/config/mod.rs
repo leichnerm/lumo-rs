@@ -541,9 +541,9 @@ impl Default for Settings {
             schema_version: 1,
             revision: 0,
             server: Server {
-                bind: Ipv4Addr::LOCALHOST.into(),
+                bind: Ipv4Addr::UNSPECIFIED.into(),
                 port: 8080,
-                lan: false,
+                lan: true,
             },
             source: Source::Synthetic {
                 pattern: Pattern::MovingObject,

@@ -9,25 +9,17 @@ use tower::ServiceExt;
 
 fn test_router(path: PathBuf, access: Option<LanAccess>) -> Result<Router> {
     let lock = config::lock(&path)?;
-    let address = if access.is_some() {
-        "0.0.0.0:8080"
-    } else {
-        "127.0.0.1:8080"
-    };
+    let address = std::net::SocketAddr::new(Settings::default().server.bind, 8080);
     let setup = crate::output::setup::Setup::new(path.with_added_extension("hue"), false)?;
-    Ok(router(
-        path,
-        lock,
-        Settings::default(),
-        address.parse()?,
-        access,
-        setup,
-    )
-    .0)
+    Ok(router(path, lock, Settings::default(), address, access, setup).0)
 }
 
 fn request(method: Method, path: &str) -> axum::http::request::Builder {
     Request::builder()
+        .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [127, 0, 0, 1],
+            1234,
+        ))))
         .method(method)
         .uri(path)
         .header(header::HOST, "127.0.0.1:8080")
@@ -170,5 +162,27 @@ async fn identification_requires_a_known_light_and_running_engine() -> Result<()
         .oneshot(request(Method::POST, "/api/lights/left/identify").body(Body::empty())?)
         .await?;
     assert_eq!(response.status(), StatusCode::CONFLICT);
+    Ok(())
+}
+
+#[tokio::test]
+async fn default_controls_accept_private_peers_only() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let app = test_router(directory.path().join("config.json"), None)?;
+    for (peer, host, expected) in [
+        ("192.168.1.9", "192.168.1.2", StatusCode::OK),
+        ("203.0.113.8", "192.168.1.2", StatusCode::FORBIDDEN),
+        ("::ffff:203.0.113.8", "localhost", StatusCode::FORBIDDEN),
+        ("192.168.1.9", "other.example", StatusCode::FORBIDDEN),
+    ] {
+        let peer = std::net::SocketAddr::new(peer.parse()?, 1234);
+        let req = Request::builder()
+            .uri("/api/status")
+            .extension(axum::extract::ConnectInfo(peer))
+            .header(header::HOST, format!("{host}:8080"))
+            .header("X-Forwarded-For", "127.0.0.1")
+            .body(Body::empty())?;
+        assert_eq!(app.clone().oneshot(req).await?.status(), expected);
+    }
     Ok(())
 }

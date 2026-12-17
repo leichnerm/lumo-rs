@@ -91,7 +91,11 @@ Enter room dimensions and the TV center relative to the room's left-floor-back c
 
 ## LAN access
 
-The control interface defaults to loopback. [Device screens](#device-screens) use a separate, always-on LAN listener. For LAN access, stop Lumo and set `server.lan` to `true` in the settings file. Set `server.bind` to the Mac's LAN IP address. Generate an Argon2id password hash and start Lumo with the hash in its environment.
+New configurations listen on `0.0.0.0:8080`. Open the server's private IPv4 address and port in a browser. Controls accept loopback, private and link-local peers. Without a password, anyone on those networks can view camera previews, change settings and operate lamps. Use only on trusted networks. Do not expose the service through a public proxy. [Device screens](#device-screens) have a separate listener.
+
+Existing standalone configurations keep their saved address. Use `--bind 0.0.0.0` to enable LAN access or `--bind 127.0.0.1` for local controls. The [NixOS module](docs/NIXOS.md) sets this override on every launch.
+
+To require sign-in, supply a valid Argon2id hash. An invalid or empty value prevents startup.
 
 ```sh
 export LUMO_PASSWORD_HASH="$(target/release/lumo hash-password)"
@@ -115,7 +119,7 @@ cargo build --locked
 node scripts/foundation-smoke.mjs
 ```
 
-The smoke test needs permission to open a temporary loopback port. It launches the binary with an empty `PATH` from a temporary directory, requests embedded assets, exercises config edits and WebSocket updates, and checks restart persistence, scene and virtual lighting output, preview routes and startup failures. Pass `target/release/lumo` as its argument to test the release binary. To also exercise the capture API, generate a one-second video with FFmpeg and provide its path as the second argument.
+The smoke test needs permission to open a temporary TCP port. It launches the binary with an empty `PATH` from a temporary directory, requests embedded assets, exercises config edits and WebSocket updates, and checks restart persistence, scene and virtual lighting output, preview routes and startup failures. Pass `target/release/lumo` as its argument to test the release binary. To also exercise the capture API, generate a one-second video with FFmpeg and provide its path as the second argument.
 
 ```sh
 video="$(mktemp -d)/capture.mp4"

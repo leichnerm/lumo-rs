@@ -299,7 +299,7 @@ try {
   const asset = index.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
   assert.ok(asset);
   assert.equal((await fetch(new URL(asset, origin))).status, 200);
-  assert.match(first.stderr(), /127\.0\.0\.1:/);
+  assert.match(first.stderr(), /0\.0\.0\.0:/);
 
   const conflict = launch(join(workspace, "other.json"));
   assert.equal((await conflict.exit)[0], 1);
@@ -356,11 +356,11 @@ try {
 
   const lan = JSON.parse(await readFile(config, "utf8"));
   lan.server.bind = "0.0.0.0";
-  lan.server.lan = true;
+  lan.server.lan = false;
   await writeFile(config, JSON.stringify(lan));
   const refused = launch();
   assert.equal((await refused.exit)[0], 1);
-  assert.match(refused.stderr(), /LAN access requires LUMO_PASSWORD_HASH/);
+  assert.match(refused.stderr(), /server.lan must be enabled/);
   console.log("Foundation smoke passed");
 } finally {
   for (const service of children) service.kill("SIGKILL");

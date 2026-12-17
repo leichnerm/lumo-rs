@@ -62,11 +62,23 @@ pub fn print_password_hash() -> Result<()> {
     Ok(())
 }
 
+fn local_peer(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+    }
+}
+
 pub(super) async fn check_host_and_origin(
     State(app): State<App>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     request: Request,
     next: Next,
 ) -> Response {
+    // Only the socket peer is trusted. Forwarding headers are client-controlled.
+    if !local_peer(peer.ip()) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let Some(host) = request
         .headers()
         .get(header::HOST)
@@ -84,7 +96,7 @@ pub(super) async fn check_host_and_origin(
             .is_ok_and(|ip| {
                 ip.is_loopback() && address.ip().is_loopback()
                     || ip == address.ip()
-                    || app.0.access.is_some() && address.ip().is_unspecified()
+                    || address.ip().is_unspecified() && local_peer(ip)
             });
     if !valid_host || host.as_str().contains('@') || host.port_u16().unwrap_or(80) != address.port()
     {

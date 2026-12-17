@@ -23,7 +23,7 @@ Follow [runtime architecture](ARCHITECTURE.md). Establish the smallest runnable 
 - [x] Add password-protected LAN opt-in. Test unauthorized REST, WebSocket and preview access as routes land.
 - [x] Scaffold React, Vite and shared navigation. Embed production assets and document build order and commands.
 
-**Exit check** — start the built binary without Node.js, edit a setting, restart and verify persistence. Exercise invalid settings, stale revisions and an occupied port. Confirm loopback default and refusal of unauthenticated LAN startup.
+**Exit check** — start the built binary without Node.js, edit a setting, restart and verify persistence. Exercise invalid settings, stale revisions and an occupied port. Confirm private LAN access by default and authenticated access when configured.
 
 Passed with [the release smoke test](../scripts/foundation-smoke.mjs). The smoke test exercised the served assets, HTTP and WebSocket. Full browser journeys remain part of Stage 6.
 
@@ -258,3 +258,8 @@ Add one row per completed check or unresolved blocker. Reference a command, test
 
 - Added the [flake and systemd module](NIXOS.md). Package and VM test evaluation passed for x86_64-linux and aarch64-linux with `nix flake check --no-build --all-systems`.
 - Pending device checks include physical V4L2 capture and Tizen TCP/UDP streaming on NixOS.
+
+## LAN controls
+
+- New settings and the NixOS module enable LAN controls with optional authentication. Existing standalone settings retain their bind address.
+- Rust formatting, Clippy, 74 passing tests (one ignored) and the foundation smoke script verified local startup, peer restrictions, password protection and settings persistence. The NixOS test now requests status from a separate VM.

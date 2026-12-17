@@ -34,7 +34,16 @@ curl -fsS http://127.0.0.1:8080/api/status
 journalctl -u lumo -b
 ```
 
-Open http://127.0.0.1:8080 on the host. For a headless installation use `ssh -L 8080:127.0.0.1:8080 user@tv` and open the same URL locally. The service starts with synthetic input and stores settings in `/var/lib/lumo/config.json`. Its dynamic user has no home directory access. Place local videos in a readable directory such as `/srv/lumo`. The module opens no firewall ports. Control access defaults to loopback.
+Open http://127.0.0.1:8080 on the host. For a headless installation use `ssh -L 8080:127.0.0.1:8080 user@tv` and open the same URL locally. The service starts with synthetic input and stores settings in `/var/lib/lumo/config.json`. Its dynamic user has no home directory access. Place local videos in a readable directory such as `/srv/lumo`. By default the module opens the control port and listens on all IPv4 interfaces, including on upgrades from a saved loopback address. Open `http://<server-private-ip>:8080` from the LAN. Anyone on a connected private network can see previews and control lamps by default. Use `services.lumo.lan = false;` for loopback only or `services.lumo.openFirewall = false;` to manage firewall rules yourself.
+
+To require a password, set `services.lumo.environmentFile = "/etc/lumo/environment";` and create the root-only file before rebuilding. Use a password of at least 12 bytes. LAN traffic uses plain HTTP.
+
+```sh
+sudo install -d -m 700 /etc/lumo
+hash=$(nix run github:leichnerm/lumo-rs -- hash-password) &&
+  printf 'LUMO_PASSWORD_HASH=%s\n' "$hash" | sudo sh -c 'umask 077; cat > /etc/lumo/environment'
+```
+
 
 For Tizen, select the input in Camera and allow the relevant port only on the trusted LAN interface. Replace `enp3s0` with the actual interface name and omit the unused protocol.
 

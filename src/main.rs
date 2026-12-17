@@ -19,6 +19,9 @@ use tracing_subscriber::EnvFilter;
 struct Cli {
     #[arg(long)]
     port: Option<u16>,
+    /// Override the saved web listener address for this run.
+    #[arg(long)]
+    bind: Option<std::net::IpAddr>,
     #[arg(long)]
     config: Option<PathBuf>,
     #[arg(long)]
@@ -56,7 +59,7 @@ async fn main() -> Result<()> {
         Some(path) => path,
         None => default_config_path()?,
     };
-    app::run(path, cli.port, cli.outputs).await
+    app::run(path, cli.bind, cli.port, cli.outputs).await
 }
 
 fn default_config_path() -> Result<PathBuf> {

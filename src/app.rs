@@ -5,19 +5,27 @@ use tokio::net::TcpListener;
 
 use crate::{config, web};
 
-pub async fn run(path: PathBuf, port: Option<u16>, outputs: Option<PathBuf>) -> Result<()> {
+pub async fn run(
+    path: PathBuf,
+    bind: Option<std::net::IpAddr>,
+    port: Option<u16>,
+    outputs: Option<PathBuf>,
+) -> Result<()> {
     let config_lock = config::lock(&path)?;
     let mut settings = config::load(&path)?;
-    let address = SocketAddr::new(settings.server.bind, port.unwrap_or(settings.server.port));
+    let address = SocketAddr::new(
+        bind.unwrap_or(settings.server.bind),
+        port.unwrap_or(settings.server.port),
+    );
     ensure!(address.port() > 0, "--port must be nonzero");
-    let access = if settings.server.lan {
-        let hash = env::var("LUMO_PASSWORD_HASH").context(
-            "LAN access requires LUMO_PASSWORD_HASH. Generate one with lumo hash-password",
-        )?;
-        Some(web::LanAccess::new(hash)?)
-    } else {
-        None
+    let access = match env::var("LUMO_PASSWORD_HASH") {
+        Ok(hash) => Some(web::LanAccess::new(hash)?),
+        Err(env::VarError::NotPresent) => None,
+        Err(error) => return Err(error).context("invalid LUMO_PASSWORD_HASH"),
     };
+    if access.is_none() && !address.ip().is_loopback() {
+        tracing::warn!("LAN clients can view previews and control Lumo without a password");
+    }
     let listener = TcpListener::bind(address)
         .await
         .with_context(|| format!("could not bind {address}"))?;
@@ -31,12 +39,15 @@ pub async fn run(path: PathBuf, port: Option<u16>, outputs: Option<PathBuf>) -> 
     providers.extend(managed);
     let workers = crate::output::start(providers, feed);
     let signal = shutdown.clone();
-    let result = axum::serve(listener, router)
-        .with_graceful_shutdown(async move {
-            shutdown_signal().await;
-            signal.send_replace(true);
-        })
-        .await;
+    let result = axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        signal.send_replace(true);
+    })
+    .await;
     shutdown.send_replace(true);
     for worker in workers {
         worker.await?;

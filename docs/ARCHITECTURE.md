@@ -88,7 +88,7 @@ Proposed JSON shape, with one active layout and one set of overrides
 
 CLI options --port, --config and --log-level override startup defaults for this run. Proposed default path is ~/Library/Application Support/Lumo/config.json on macOS. Validate finite numbers, dimensions, IDs, corner geometry, ranges and references. Apply live edits in memory, coalesce disk writes after gestures, write a temporary sibling and replace atomically. Show unsaved state if writing fails. Preserve malformed input under a unique backup name before saving defaults. Never overwrite an unknown newer schema.
 
-Bind the control service to 127.0.0.1 by default. Require explicit LAN configuration and a password before binding externally. Store only a password hash outside editable settings. Protect REST, streams and WebSocket consistently. Check browser origin on mutations and upgrades. Use local assets. Password authentication alone does not encrypt HTTP traffic. Document the transport used before enabling LAN access.
+Bind to 0.0.0.0 by default and accept only loopback, private and link-local peers. Require a session when a password hash is supplied. Store only a password hash outside editable settings. Protect REST, streams and WebSocket consistently. Check browser origin on mutations and upgrades. Use local assets. Password authentication alone does not encrypt HTTP traffic. Document the transport used before enabling LAN access.
 
 ### Foundation behavior
 
@@ -100,7 +100,7 @@ Lighting previews use an in-memory slot read by the 60 Hz engine. Each request i
 
 `PUT /api/running` accepts a Boolean `running`. The process starts with running requested. Actual status is `waitingForPipeline` or `off` until capture is implemented. WebSocket messages have `version: 1`, `type: "snapshot"` and a `status` object. The initial snapshot and later state changes use the same format.
 
-LAN mode reads `LUMO_PASSWORD_HASH`. A successful `POST /api/session` with a `password` field sets an HttpOnly, SameSite=Strict cookie. The cookie holds a process-scoped random credential. The configuration contains no credentials. Requests use HTTP on the configured IP address or localhost. See [setup](../README.md#lan-access).
+Optional authentication reads `LUMO_PASSWORD_HASH`. A successful `POST /api/session` with a `password` field sets an HttpOnly, SameSite=Strict cookie. The cookie holds a process-scoped random credential. The configuration contains no credentials. Requests use HTTP on the configured IP address or localhost. See [setup](../README.md#lan-access).
 
 ## Failure behavior
 

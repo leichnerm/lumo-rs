@@ -17,7 +17,7 @@ One local macOS service owns one active source, one TV, one saved room and one s
 | Service input ceiling | 3840 × 2160 at 60 FPS, subject to source and host |
 | Analysis default | 320 × 180 rectified image, 32 × 18 color cells, up to 60 FPS. Optional fixed profiles up to 640 × 360 and 64 × 36 |
 | Dark scenes | Retain last reliable hue, dim toward a configurable 5% floor, allow zero |
-| Access | Controls on loopback port 8080 with password-protected LAN opt-in. Separate read-only device screens always available on private IPv4 LAN |
+| Access | Controls on private LAN and loopback port 8080 with optional password. Separate read-only device screens always available on private IPv4 LAN |
 
 The [Brio specification](https://secure.logitech.com/content/dam/logitech/en_eu/video-collaboration/pdf/brio-datasheet.pdf#page=2) lists 4K at 30 FPS and 1080p at 60 FPS. Offer only modes negotiated with the source within the service ceiling. Do not infer 4K60 support from the camera name.
 
