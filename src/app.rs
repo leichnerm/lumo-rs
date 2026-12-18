@@ -10,6 +10,8 @@ pub async fn run(
     bind: Option<std::net::IpAddr>,
     port: Option<u16>,
     outputs: Option<PathBuf>,
+    matter: bool,
+    pair: bool,
 ) -> Result<()> {
     let config_lock = config::lock(&path)?;
     let mut settings = config::load(&path)?;
@@ -33,8 +35,19 @@ pub async fn run(
     let mut setup =
         crate::output::setup::Setup::new(path.with_added_extension("hue"), outputs.is_some())?;
     setup.migrate(&path, &mut settings)?;
-    let (router, shutdown, feed, managed) =
+    let matter_dir = path.with_added_extension("matter");
+    let (router, shutdown, feed, managed, controls) =
         web::router(path, config_lock, settings, address, access, setup);
+    let node = if matter {
+        Some(crate::matter::start(
+            matter_dir,
+            pair,
+            controls,
+            shutdown.subscribe(),
+        )?)
+    } else {
+        None
+    };
     tracing::info!(%address, opencv = crate::capture::version(), "Lumo is listening");
     providers.extend(managed);
     let workers = crate::output::start(providers, feed);
@@ -49,6 +62,9 @@ pub async fn run(
     })
     .await;
     shutdown.send_replace(true);
+    if let Some(node) = node {
+        let _ = node.join();
+    }
     for worker in workers {
         worker.await?;
     }

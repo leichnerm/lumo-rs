@@ -186,3 +186,60 @@ async fn default_controls_accept_private_peers_only() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn smart_home_and_web_share_committed_controls() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("settings.json");
+    let (api, shutdown, _, _providers, controls) = router(
+        path.clone(),
+        config::lock(&path)?,
+        Settings::default(),
+        "127.0.0.1:8080".parse()?,
+        None,
+        crate::output::setup::Setup::new(dir.path().join("hue"), false)?,
+    );
+    let mut updates = controls.subscribe();
+    assert!(updates.borrow_and_update().processing);
+    let response = api
+        .oneshot(
+            request(Method::PATCH, "/api/config")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"expectedRevision":0,"changes":{"lighting":{"brightness":0.42}}})
+                        .to_string(),
+                ))?,
+        )
+        .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(updates.has_changed()?);
+    assert_eq!(updates.borrow_and_update().brightness, 0.42);
+    controls.apply(Command::Processing(false)).await?;
+    let second = controls.clone();
+    tokio::try_join!(
+        controls.apply(Command::Dynamics(0.23)),
+        second.apply(Command::Immersion(0.81)),
+    )?;
+    let state = controls.apply(Command::Brightness(0.0)).await?;
+    assert_eq!(
+        state,
+        smart_home::State {
+            processing: false,
+            brightness: 0.,
+            dynamics: 0.23,
+            immersion: 0.81
+        }
+    );
+    assert_eq!(*updates.borrow_and_update(), state);
+    for value in [-0.01, 1.01, f64::NAN] {
+        assert!(controls.apply(Command::Brightness(value)).await.is_err());
+    }
+    assert!(!updates.has_changed()?);
+    let saved = config::load(&path)?;
+    assert_eq!(saved.revision, 4);
+    assert_eq!(saved.lighting.immersion, 0.81);
+    assert_eq!(saved.lighting.dynamics, 0.23);
+    assert_eq!(saved.lighting.brightness, 0.);
+    shutdown.send_replace(true);
+    Ok(())
+}

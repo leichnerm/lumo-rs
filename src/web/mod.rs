@@ -40,6 +40,8 @@ use crate::{
 #[folder = "frontend/dist"]
 struct Assets;
 
+use crate::smart_home::{self, Command, Controls};
+
 #[derive(Clone)]
 struct App(Arc<Inner>);
 
@@ -51,6 +53,7 @@ struct Inner {
     address: SocketAddr,
     access: Option<LanAccess>,
     snapshot: watch::Sender<Snapshot>,
+    controls: watch::Sender<smart_home::State>,
     shutdown: watch::Receiver<bool>,
     writer: Mutex<()>,
     target: calibration::Target,
@@ -125,6 +128,7 @@ pub fn router(
     watch::Sender<bool>,
     LightFeed,
     Vec<Box<dyn crate::output::Provider>>,
+    impl Controls,
 ) {
     let (shutdown, shutdown_rx) = watch::channel(false);
     let metrics = Arc::new(crate::performance::Metrics::default());
@@ -160,6 +164,7 @@ pub fn router(
     let (controller, tests, status) = wled::Controller::new(vision_rx.clone());
     managed.push(Box::new(controller));
     managed.extend(setup.provider(vision_rx));
+    let controls = watch::channel(snapshot.borrow().controls()).0;
     let app = App(Arc::new(Inner {
         screens,
         hue: Arc::new(Mutex::new(setup)),
@@ -167,6 +172,7 @@ pub fn router(
         config_lock: config_lock.into(),
         address,
         access,
+        controls,
         snapshot,
         shutdown: shutdown_rx,
         writer: Mutex::new(()),
@@ -256,8 +262,8 @@ pub fn router(
             app.clone(),
             auth::check_host_and_origin,
         ))
-        .with_state(app);
-    (router, shutdown, light_output, managed)
+        .with_state(app.clone());
+    (router, shutdown, light_output, managed, app)
 }
 
 async fn discover_wled() -> Response {
@@ -342,10 +348,32 @@ async fn commit(
     edit: Edit,
     measured_generation: Option<u64>,
 ) -> Result<Json<Arc<Settings>>, ApiError> {
+    save_change(app, Change::Edit(edit), measured_generation)
+        .await
+        .map(Json)
+}
+
+enum Change {
+    Edit(Edit),
+    Level(&'static str, f64),
+}
+
+async fn save_change(
+    app: App,
+    change: Change,
+    measured_generation: Option<u64>,
+) -> Result<Arc<Settings>, ApiError> {
     // Own the commit in a task so a disconnected client cannot interrupt publication after a save.
     tokio::spawn(async move {
         let _writer = app.0.writer.lock().await;
         let current = app.0.snapshot.borrow().settings.clone();
+        let edit = match change {
+            Change::Edit(edit) => edit,
+            Change::Level(key, value) => Edit {
+                expected_revision: current.revision,
+                changes: json!({"lighting": {(key): value}}),
+            },
+        };
         if edit.expected_revision != current.revision {
             return Err(ApiError(
                 StatusCode::CONFLICT,
@@ -401,8 +429,9 @@ async fn commit(
             app.0
                 .vision_settings
                 .send_replace(snapshot.settings.clone());
+            app.publish_controls(snapshot);
         });
-        Ok(Json(next))
+        Ok(next)
     })
     .await
     .map_err(ApiError::internal)?
@@ -489,18 +518,71 @@ struct Running {
     running: bool,
 }
 
-async fn put_running(State(app): State<App>, Json(request): Json<Running>) -> Json<Status> {
-    app.0.snapshot.send_if_modified(|snapshot| {
-        let changed = snapshot.desired_running != request.running;
-        app.0
-            .capture
-            .configure(&snapshot.settings.source, request.running);
-        if !request.running {
-            app.0.identify.send_replace(None);
+impl Snapshot {
+    fn controls(&self) -> smart_home::State {
+        let lighting = &self.settings.lighting;
+        smart_home::State {
+            processing: self.desired_running,
+            brightness: lighting.brightness,
+            dynamics: lighting.dynamics,
+            immersion: lighting.immersion,
         }
-        snapshot.desired_running = request.running;
-        changed
-    });
+    }
+}
+
+impl App {
+    // Called under the snapshot write lock to preserve publication order.
+    fn publish_controls(&self, snapshot: &Snapshot) {
+        let next = snapshot.controls();
+        self.0.controls.send_if_modified(|state| {
+            let changed = *state != next;
+            *state = next;
+            changed
+        });
+    }
+
+    fn set_running(&self, running: bool) {
+        self.0.snapshot.send_if_modified(|snapshot| {
+            let changed = snapshot.desired_running != running;
+            self.0.capture.configure(&snapshot.settings.source, running);
+            if !running {
+                self.0.identify.send_replace(None);
+            }
+            snapshot.desired_running = running;
+            self.publish_controls(snapshot);
+            changed
+        });
+    }
+}
+
+impl Controls for App {
+    fn subscribe(&self) -> watch::Receiver<smart_home::State> {
+        self.0.controls.subscribe()
+    }
+
+    async fn apply(&self, command: Command) -> anyhow::Result<smart_home::State> {
+        let (key, value) = match command {
+            Command::Processing(running) => {
+                self.set_running(running);
+                return Ok(*self.0.controls.borrow());
+            }
+            Command::Brightness(value) => ("brightness", value),
+            Command::Dynamics(value) => ("dynamics", value),
+            Command::Immersion(value) => ("immersion", value),
+        };
+        anyhow::ensure!(
+            (0.0..=1.0).contains(&value),
+            "Level must be between 0 and 1"
+        );
+        save_change(self.clone(), Change::Level(key, value), None)
+            .await
+            .map_err(|error| anyhow::anyhow!(error.1))?;
+        Ok(*self.0.controls.borrow())
+    }
+}
+
+async fn put_running(State(app): State<App>, Json(request): Json<Running>) -> Json<Status> {
+    app.set_running(request.running);
     Json(
         app.0
             .snapshot

@@ -268,3 +268,13 @@ Add one row per completed check or unresolved blocker. Reference a command, test
 
 - New settings and the NixOS module enable LAN controls with optional authentication. Existing standalone settings retain their bind address.
 - Rust formatting, Clippy, 74 passing tests (one ignored) and the foundation smoke script verified local startup, peer restrictions, password protection and settings persistence. The NixOS test now requests status from a separate VM.
+
+## Smart home integrations
+
+- [x] Add [shared controls](ARCHITECTURE.md#smart-home-controls) for processing, brightness, dynamics and immersion. The Rust test `smart_home_and_web_share_committed_controls` verifies web updates, concurrent callers, persistence, invalid levels and edits while stopped.
+- [x] Add an opt-in [Matter over IP node](../README.md#matter-over-ip-experimental). On macOS with synthetic input, a local matter.js 0.12.6 controller discovered the node via Bonjour, paired by manual code, set and read levels 42, 84 and 126 on endpoints 1–3 and sent Off. It reconnected with saved credentials after restart and observed a web API dynamics edit to 75% as level 191. The controller initially returned cached values for two endpoints before fresh reads.
+- [ ] Verify QR scanning, endpoint presentation, state reports and restart with Home Assistant on a separate LAN host. Verify multicast discovery across separate Linux LAN hosts.
+- [x] Add [NixOS Matter options](NIXOS.md#matter-and-home-assistant). In a disposable Linux container, `nix flake check --no-build --all-systems` evaluated both Linux architectures. The aarch64-linux Nix package built with 80 tests passing and one ignored. macOS formatting, Clippy and the locked test suite passed with the same test counts.
+- [ ] Run the NixOS VM service test with KVM. The build container had no /dev/kvm. Check client discovery, file access modes and stable identity on restart.
+
+- [x] Verify the release package on x86_64 NixOS with OpenCV 4.13.0 and synthetic input. On 2026-12-18, 79 Rust tests passed and one was ignored. A same-host matter.js 0.12.6 controller discovered the temporary node by mDNS, commissioned it, confirmed all three levels through the web API and restored both effects while processing stayed off. A 75% web edit reported level 191. After restarting with `--matter`, the controller reconnected without pairing and read levels 42, 191 and 126. The installed system service was left unchanged.

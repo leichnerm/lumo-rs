@@ -55,3 +55,36 @@ networking.firewall.interfaces.enp3s0 = {
 ```
 
 To upgrade, run `nix flake update lumo` in the host flake and repeat the rebuild. For a standalone build on x86_64 or aarch64 Linux run `nix build github:leichnerm/lumo-rs` and `./result/bin/lumo`. From a checkout run `nix flake check -L` for the NixOS VM test with KVM.
+
+## Matter and Home Assistant
+
+Enable [Matter over IP](../README.md#matter-over-ip-experimental) on a trusted
+network with IPv6 and multicast DNS. The service uses the built-in Linux
+responder. Matter network access is independent of the web listener.
+
+```nix
+services.lumo.matter = {
+  enable = true;
+  pair = true; # First commissioning only
+};
+networking.firewall.interfaces.enp3s0.allowedUDPPorts = [ 5353 5540 ];
+```
+
+Replace `enp3s0` with the LAN interface. Alternatively set
+`services.lumo.matter.openFirewall = true;` to allow both ports on every
+interface. Rebuild and open the pairing page within five minutes. For a
+headless host, run the following from the computer with the browser, using
+an SSH account with permission to read the file through sudo.
+
+```sh
+page=$(mktemp -d)/pair.html
+ssh user@tv 'sudo -n cat /var/lib/lumo/config.json.matter/pair.html' > "$page" &&
+  printf 'Open file://%s\n' "$page"
+```
+
+Scan the page in Home Assistant and delete the local copy. Set
+`services.lumo.matter.pair = false;` and rebuild. Leaving it enabled opens
+a new window on every unpaired start. A paired node reuses its saved fabrics.
+Keep `/var/lib/lumo/config.json.matter` private and persistent. Never place
+its contents in the Nix store. If pairing expires, restart the service with
+the pairing option enabled. Check `journalctl -u lumo -b` for adapter errors.

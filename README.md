@@ -339,3 +339,35 @@ Open **Lighting → Algorithms** to save individual switches without restarting.
 | Still picture stabilization | `stabilize` | Allow base targets and firelight to change on still pictures. Stillness measurement continues for comparison. |
 
 The existing **Flashes** checkbox controls all effect output. An enabled detector can still run for diagnostics while its output is muted. For base lighting alone, leave Base colors and Still picture stabilization on and disable Flash detection, Motion tracking and Firelight and waves. For motion alone, disable Base colors, Flash detection and Firelight and waves, enable Flashes and Motion tracking and raise Immersion. Shared capture, picture correction, spatial analysis, cuts and stability metrics continue running.
+
+## Matter over IP (experimental)
+
+Lumo can expose three dimmable lights on the local network. This development
+node uses rs-matter test attestation credentials. Use a trusted network.
+Controllers may reject uncertified devices. Matter is disabled by default.
+Enabling it opens a separate UDP listener on port 5540 even with a loopback
+web bind. Allow local IPv6 and multicast DNS between Lumo and the controller.
+
+1. Run `cargo run --locked -- --matter-pair` on the Mac. Use the same
+   `--config` path as usual if you have one. Stop any previous instance first.
+2. Open the local file named in the startup message, by default
+   `~/Library/Application Support/Lumo/config.json.matter/pair.html`.
+   In the Home Assistant companion app add a Matter device and scan the QR
+   code or enter the manual code within five minutes. Keep this page private.
+3. On later launches use `cargo run --locked -- --matter`. Keep the private
+   `<config>.matter` directory with the configuration. It contains controller
+   credentials. To share the node use the paired controller. Remove it from
+   all fabrics before starting a fresh pairing.
+
+| Endpoint | Suggested name | Power | Level |
+| --- | --- | --- | --- |
+| 1 | Lumo Ambilight | Processing | Global brightness |
+| 2 | Lumo Dynamics | Zero or restore | Dynamics |
+| 3 | Lumo Immersion | Zero or restore | Immersion |
+
+Name the three lights in the controller. Exclude the last two from whole-home
+light groups if those groups should leave tuning alone. Restore uses the last
+nonzero value seen in this process, defaulting to 100%. Immersion still needs
+Flashes enabled in Lumo. Absolute level commands apply immediately. Continuous
+dimming and timed transitions are unsupported. The controller can send a
+combined brightness and power command to turn on processing.

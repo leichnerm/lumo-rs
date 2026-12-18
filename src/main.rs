@@ -3,8 +3,10 @@ mod capture;
 mod color;
 mod config;
 mod lighting;
+mod matter;
 mod output;
 mod performance;
+pub mod smart_home;
 mod vision;
 mod web;
 
@@ -29,6 +31,12 @@ struct Cli {
     /// Private JSON file with hardware outputs and credentials.
     #[arg(long)]
     outputs: Option<PathBuf>,
+    /// Run the experimental Matter node using saved fabrics.
+    #[arg(long)]
+    matter: bool,
+    /// Enable Matter and open a temporary local pairing window.
+    #[arg(long)]
+    matter_pair: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -59,7 +67,15 @@ async fn main() -> Result<()> {
         Some(path) => path,
         None => default_config_path()?,
     };
-    app::run(path, cli.bind, cli.port, cli.outputs).await
+    app::run(
+        path,
+        cli.bind,
+        cli.port,
+        cli.outputs,
+        cli.matter || cli.matter_pair,
+        cli.matter_pair,
+    )
+    .await
 }
 
 fn default_config_path() -> Result<PathBuf> {

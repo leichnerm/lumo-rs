@@ -134,3 +134,30 @@ The [WLED adapter](../README.md#wled-addressable-rgb-strips-and-matrices) consum
 POST /api/yeelight/discover lists RGB lamps advertising Music Mode, scene and power control at their own private IPv4 address on TCP 55443. GET /api/yeelight returns active connection states. Each assigned lamp gets an independent async task and a watch channel. Lumo sends set_music with a temporary listener on the local interface used to reach the lamp. Only the matching peer IP is accepted. A dropped connection triggers a retry after five seconds. Closing the reverse socket releases Music Mode.
 
 Each configured provider runs on its own blocking worker. It reads the latest shared lighting snapshot at its own rate and releases the watch lock before network operations. Intermediate states are discarded. Processing Off releases the session. A black scene remains an active stream. Closing the lighting publisher ends the workers and the service waits for cleanup. The Hue setup endpoint keeps credentials on the server. A private sidecar file restores credentials and the selected area at startup. A watch channel publishes saved changes to the worker. Explicit --outputs configuration takes precedence for Hue. See [Hue setup](../README.md#philips-hue-entertainment).
+
+## Smart home controls
+
+Give each local integration a clone of the `smart_home::Controls` handle returned by
+`web::router` at startup. The adapter owns discovery, authentication, protocol
+units and reconnects. It calls `apply` for inbound commands and reports the latest
+`subscribe` value on connection and after changes. Never echo reports as commands.
+Slow consumers may skip intermediate values. No adapter starts by default.
+
+Processing represents requested power, including during signal loss. Power is
+session-only. Brightness, dynamics and immersion use inclusive 0–1 values and
+share the web configuration writer. Each command merges one field into the
+latest saved revision. Changing a level leaves power and the flashes setting
+alone. Subscribers receive committed values only. Live previews, camera data,
+device credentials and per-light output stay outside this interface.
+
+### Matter adapter
+
+The optional rs-matter node runs on a dedicated thread using the Tokio runtime
+handle. Bonjour advertises it on macOS and the built-in responder handles other
+targets. The adapter exposes three fixed Dimmable Light endpoints. Their
+On/Off and Level Control handlers read the shared state and await successful
+commands before acknowledging changes. A watch receiver invalidates affected
+clusters for Matter subscribers. Pairing data is generated for each process.
+The local pairing page is removed when the window closes or the adapter exits
+normally. Saved fabrics and the device serial live next to the configuration.
+See [setup and limitations](../README.md#matter-over-ip-experimental).
