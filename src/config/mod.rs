@@ -44,8 +44,31 @@ pub(crate) fn full_brightness() -> f32 {
 #[serde(tag = "provider", rename_all = "camelCase", deny_unknown_fields)]
 pub enum DeviceTarget {
     Screen,
+    Wled(Wled),
     Yeelight { ip: std::net::Ipv4Addr },
     Hue { area: String, channel: u8 },
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(deny_unknown_fields)]
+pub struct Wled {
+    pub ip: Ipv4Addr,
+    pub count: usize,
+    pub fps: u8,
+    pub enabled: bool,
+    pub reverse: bool,
+    pub vertical: bool,
+    pub right: bool,
+    pub bottom: bool,
+    pub stop: StopMode,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum StopMode {
+    Restore,
+    Blackout,
+    Hold,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -796,6 +819,7 @@ impl Settings {
             }
         }
         let mut devices = HashSet::new();
+        let mut controllers = HashSet::new();
         let mut outputs = HashSet::new();
         for device in &self.devices {
             if device.id.is_empty()
@@ -816,6 +840,30 @@ impl Settings {
             }
             if device.light.as_ref().is_some_and(|id| !ids.contains(id)) {
                 bail!("Select an existing room light");
+            }
+            if let DeviceTarget::Wled(w) = device.target {
+                if !w.ip.is_private() || !controllers.insert(w.ip) {
+                    bail!("Choose a unique private IPv4 address for each WLED controller");
+                }
+                if !(1..=1024).contains(&w.count) || !(15..=60).contains(&w.fps) {
+                    bail!("Use 1–1024 LEDs and 15–60 FPS for WLED");
+                }
+                if let Some(id) = &device.light {
+                    let strip = self
+                        .room
+                        .lights
+                        .iter()
+                        .find(|l| &l.id == id)
+                        .and_then(|l| l.strip.as_ref());
+                    if !strip.is_some_and(|s| {
+                        s.panels.is_none() && s.mode == StripMode::Addressable && s.count == w.count
+                    }) {
+                        bail!(
+                            "WLED requires an addressable strip or matrix with {} LEDs. Unassign before resizing or changing mode.",
+                            w.count
+                        );
+                    }
+                }
             }
             if let DeviceTarget::Yeelight { ip } = &device.target
                 && (!ip.is_private() || !outputs.insert(&device.target))

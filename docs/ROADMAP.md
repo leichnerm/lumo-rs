@@ -145,6 +145,11 @@ The shared 3D toolbar can stop TV frame requests independently of light updates.
 
 ### Optional hardware output
 
+- [x] Add [WLED RGB output](../README.md#wled-addressable-rgb-strips-and-matrices) with mDNS, manual setup, HTTP info, one matching strip or matrix per controller, wiring controls and test patterns. Rust tests verify settings round trips, rejected bindings, matrix permutations and UDP loopback for 1, 480, 481, 960 and 1024 LEDs including DDP offsets and PUSH.
+- [ ] Verify discovery, HTTP info, RGB order, corner and serpentine settings, realtime timeout, stop modes, reconnection and sustained FPS on physical WLED controllers.
+- [ ] Support several non-overlapping strip or matrix ranges on one WLED controller in a future release.
+
+
 - [x] Add independent provider workers and a Hue Entertainment v2 adapter. See the local DTLS test in the delivery log.
 - [x] Add Yeelight Music Mode discovery, device settings, connection status and independent streams. See the Yeelight delivery log.
 - [ ] Verify discovery, reconnect, black transitions, identification and sustained update rate on physical Yeelight RGB lamps.

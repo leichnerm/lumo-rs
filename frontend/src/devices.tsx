@@ -1,3 +1,4 @@
+import { WledSetup, initialWled } from "./wled";
 import { useState } from "react";
 import { HueSetup, type Area } from "./hue";
 import { YeelightSetup } from "./yeelight";
@@ -33,7 +34,9 @@ export function AssignDevices({ settings, light, disabled }: { settings: Setting
   const { saving, save, error } = useDevices(settings);
   const assign = (id: string, value: string | null) =>
     save(settings.devices.map(d => d.id === id ? { ...d, light: value } : d));
-  const available = settings.devices.filter(d => d.light !== light);
+  const strip = settings.room.lights.find(l => l.id === light)?.strip;
+  const available = settings.devices.filter(d => d.light !== light &&
+    (strip ? d.target.provider === "wled" && d.target.count === strip.count : d.target.provider !== "wled"));
   return <fieldset className="assign-devices" disabled={saving || disabled}>
     <div className="room-heading"><strong>Assigned devices</strong><a href="#devices">Manage devices →</a></div>
     {settings.devices.filter(d => d.light === light).map(d =>
@@ -49,6 +52,7 @@ export function AssignDevices({ settings, light, disabled }: { settings: Setting
       <option disabled value="">Assign device…</option>
       {available.map(d => <option key={d.id} value={d.id}>{d.name} · {channelName(settings, d)}</option>)}
     </select>}
+    {strip && <small>WLED · {strip.count} LEDs required. Unassign before changing LED count or mode.</small>}
     {!settings.devices.length && <span>Add a device to use this light as its channel.</span>}
     {error && <span role="alert" className="error">{error}</span>}
   </fieldset>;
@@ -66,7 +70,7 @@ export function Devices({ settings, online }: { settings: Settings; online: bool
       </div>
       {!devices.length && <p>Add a screen or lamp, then assign it to a light in the 3D room.</p>}
       {devices.map(d => <button key={d.id} aria-pressed={device?.id === d.id} onClick={() => select(d.id)}>
-        <span><strong>{d.name}</strong><small>{d.target.provider === "screen" ? "Device screen" : d.target.provider === "yeelight" ? `Yeelight · ${d.target.ip}` : `Philips Hue · Channel ${d.target.channel}`}</small></span>
+        <span><strong>{d.name}</strong><small>{d.target.provider === "screen" ? "Device screen" : d.target.provider === "wled" ? `WLED · ${d.target.ip} · ${d.target.count} LEDs` : d.target.provider === "yeelight" ? `Yeelight · ${d.target.ip}` : `Philips Hue · Channel ${d.target.channel}`}</small></span>
         <span>{channelName(settings, d)}</span>
       </button>)}
       <a href="#room">Assign channels in Workspace →</a>
@@ -85,6 +89,7 @@ function DeviceEditor({ settings, online, device, select }: {
   const [name, setName] = useState(device?.name ?? "");
   const [brightness, setBrightness] = useState(device?.brightness ?? 1);
   const savedIp = device?.target.provider === "yeelight" ? device.target.ip : "";
+  const [wled, setWled] = useState(device?.target.provider === "wled" ? device.target : initialWled);
   const [ip, setIp] = useState(savedIp);
   const [area, setArea] = useState<Area>();
   const [channel, setChannel] = useState("");
@@ -92,7 +97,8 @@ function DeviceEditor({ settings, online, device, select }: {
   const available = area?.channels.filter(id => !devices.some(d =>
     d.id !== device?.id && d.target.provider === "hue" && d.target.area === area.id && d.target.channel === id)) ?? [];
   const selected = channel || (original ? (original.area === area?.id ? String(original.channel) : "") : String(available[0] ?? ""));
-  const target = provider === "screen" ? { provider } :
+  const target = provider === "wled" ? (wled.ip && wled.count > 0 && wled.count <= 1024 && wled.fps >= 15 && wled.fps <= 60 ? wled : undefined) :
+    provider === "screen" ? { provider } :
     provider === "yeelight" ? (ip.trim() ? { provider, ip: ip.trim() } : undefined) :
     area && selected && available.includes(Number(selected)) ? { provider, area: area.id, channel: Number(selected) } : original;
   const unchanged = device && name.trim() === device.name && brightness === device.brightness &&
@@ -113,9 +119,13 @@ function DeviceEditor({ settings, online, device, select }: {
         <select value={provider} onChange={e => setProvider(e.target.value as OutputDevice["target"]["provider"])}>
           <option value="screen">Device screen</option>
           <option value="hue">Philips Hue</option>
+          <option value="wled">WLED · DDP RGB</option>
           <option value="yeelight">Yeelight Music Mode</option>
         </select>
       </label>}
+      {provider === "wled" && <WledSetup value={wled} change={setWled} id={device?.id}
+        saved={device?.target.provider === "wled" && JSON.stringify(device.target) === JSON.stringify(wled) && device.brightness === brightness}
+        suggest={v => setName(old => old || v)} />}
       {provider === "yeelight" && <YeelightSetup ip={ip} setIp={setIp} savedIp={savedIp} assigned={!!device?.light} />}
       {provider === "hue" && <>
         <HueSetup onArea={a => { setArea(a); setChannel(""); }} />

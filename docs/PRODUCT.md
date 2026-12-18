@@ -6,7 +6,7 @@ This document defines release scope. Algorithm constants, wire formats and imple
 
 ## First release
 
-One local macOS service owns one active source, one TV, one saved room and one set of lighting controls. The reference setup is Apple Silicon with a static USB Logitech Brio 4K. Virtual RGB point lights are the default. The room also supports virtual RGB panel assemblies, addressable RGB matrices and straight LED strips with addressable RGB, shared RGB or fixed tint. Optional local Hue Entertainment and Yeelight Music Mode adapters mirror mapped points to physical lamps. The engine continues while the browser is closed. No cloud services, external assets at runtime or physical lamp commands are required.
+One local macOS service owns one active source, one TV, one saved room and one set of lighting controls. The reference setup is Apple Silicon with a static USB Logitech Brio 4K. Virtual RGB point lights are the default. The room also supports virtual RGB panel assemblies, addressable RGB matrices and straight LED strips with addressable RGB, shared RGB or fixed tint. Optional local WLED controllers mirror one addressable RGB strip or matrix each. Optional local Hue Entertainment and Yeelight Music Mode adapters mirror mapped points to physical lamps. The engine continues while the browser is closed. No cloud services, external assets at runtime or physical lamp commands are required.
 
 | Setting | Initial behavior |
 | --- | --- |

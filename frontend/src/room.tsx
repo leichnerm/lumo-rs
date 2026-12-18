@@ -362,7 +362,7 @@ export function RoomWorkspace({ settings, status, online, mode, section, lightin
 
         {primary && <section className="surface room-panel">
           <h2>{ids.length === 1 ? primary.name : `${ids.length} lights selected`}</h2>
-          {ids.length === 1 && !primary.strip && <AssignDevices settings={settings} light={primary.id} disabled={!editable || !!draft} />}
+          {ids.length === 1 && (!primary.strip || (primary.strip.mode === "addressable" && !primary.strip.panels)) && <AssignDevices settings={settings} light={primary.id} disabled={!editable || !!draft} />}
           {primary.strip && !primary.strip.panels && <StripPreview strip={primary.strip} state={lightState} />}
           {primary.strip && ids.length === 1 && <StripControls
             edit={(!draft && stripEdit) || { id: primary.id, position: primary.position, strip: primary.strip }}

@@ -10,6 +10,7 @@ flowchart LR
     SceneState --> Lighting --> LightOutput --> VirtualState
     LightOutput --> Providers --> Hue
     Providers --> Yeelight
+    Providers --> WLED
     Config --> Capture
     Config --> Vision
     Config --> Lighting
@@ -119,13 +120,16 @@ Measure receipt-to-output latency on the first output using each distinct proces
 
 ### Device routing
 
-The revisioned settings field `devices` holds stable device IDs, names, brightness multipliers, optional room light IDs and provider targets. Targets include screens, unique Yeelight private IPv4 addresses and unique Hue area and channel pairs. The providers consume saved settings independently of the lighting engine. Removing a room point clears its device assignments. Older settings without this field create screen devices with their original URLs. Legacy Hue bindings migrate into settings before the private sidecar is updated.
+The revisioned settings field `devices` holds stable device IDs, names, brightness multipliers, optional room light IDs and provider targets. Targets include screens, unique WLED and Yeelight private IPv4 addresses and unique Hue area and channel pairs. The providers consume saved settings independently of the lighting engine. Removing a room point clears its device assignments. Older settings without this field create screen devices with their original URLs. Legacy Hue bindings migrate into settings before the private sidecar is updated.
 
 ### Device screens
 
 The authenticated control API provides the current screen URL prefix via GET /api/screens, or null while disconnected. A separate router follows the private IPv4 interface. It serves the static HDR encoder at GET /hdr.mjs and the display page at GET /screen/{id}. GET /screen/{id}/color sends CSS hex colors over server-sent events. The screen provider samples the latest lighting state at a target of 60 Hz and applies the same brightness curve as Virtual lights. Each connection waits for a changed RGB value. Off and missing points yield black. Browsers automatically reconnect after a stream interruption. The optional HDR PNG renderer linearizes the same 8-bit sRGB stream, converts to BT.2020 and encodes PQ at the selected gain. It keeps one pending image decode and the latest color. This expands display luminance without recovering source HDR detail.
 
 ### Hardware output
+
+The [WLED adapter](../README.md#wled-addressable-rgb-strips-and-matrices) consumes the latest RGB pixels on a dedicated worker. It translates physical indices into the engine’s row wiring order, applies device and pixel brightness, then sends DDP RGB24 chunks of up to 480 pixels with byte offsets and PUSH on the last chunk. Discovery and HTTP probes run separately from streaming. A bounded command queue controls temporary tests. The adapter keeps the last scene frame separate from the test buffer for Hold.
+
 
 POST /api/yeelight/discover lists RGB lamps advertising Music Mode, scene and power control at their own private IPv4 address on TCP 55443. GET /api/yeelight returns active connection states. Each assigned lamp gets an independent async task and a watch channel. Lumo sends set_music with a temporary listener on the local interface used to reach the lamp. Only the matching peer IP is accepted. A dropped connection triggers a retry after five seconds. Closing the reverse socket releases Music Mode.
 

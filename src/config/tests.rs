@@ -271,3 +271,32 @@ fn image_settings_survive_profiles_and_default_to_neutral() -> Result<()> {
     assert!(!effective.detect_bars);
     Ok(())
 }
+
+#[test]
+fn wled_binding_requires_one_matching_rgb_fixture() -> Result<()> {
+    let settings = Settings::default();
+    let mut lights = serde_json::to_value(&settings.room.lights)?;
+    lights[0]["position"] = json!([0, 0, 0]);
+    let device = json!({"id":"ddp","name":"Desk","light":lights[0]["id"],"target":{
+        "provider":"wled","ip":"192.168.1.42","count":6,"fps":60,"enabled":true,
+        "vertical":false,"bottom":false,"right":false,"reverse":false,"stop":"restore"}});
+    assert!(settings.apply(json!({"devices":[device]})).is_err());
+    lights[0]["strip"] = json!({"mode":"addressable","count":6,"spacingMm":100,"pitch":0,"yaw":0});
+    let saved = settings.apply(json!({"room":{"lights":lights},"devices":[device]}))?;
+    let restored: Settings = serde_json::from_value(serde_json::to_value(&saved)?)?;
+    assert_eq!(saved.devices, restored.devices);
+    for (field, v) in [
+        ("count", json!(7)),
+        ("fps", json!(61)),
+        ("ip", json!("8.8.8.8")),
+    ] {
+        let mut invalid = device.clone();
+        invalid["target"][field] = v;
+        assert!(saved.apply(json!({"devices":[invalid]})).is_err());
+    }
+    let mut duplicate = device.clone();
+    duplicate["id"] = json!("second");
+    duplicate["target"]["fps"] = json!(30);
+    assert!(saved.apply(json!({"devices":[device,duplicate]})).is_err());
+    Ok(())
+}

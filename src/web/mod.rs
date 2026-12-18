@@ -1,4 +1,5 @@
 mod auth;
+use crate::output::wled;
 mod calibration;
 mod screens;
 pub use auth::{LanAccess, print_password_hash};
@@ -156,6 +157,8 @@ pub fn router(
     let mut managed: Vec<Box<dyn crate::output::Provider>> = vec![Box::new(provider)];
     let (yeelight, connections) = crate::output::yeelight::Yeelight::new(vision_rx.clone());
     managed.push(Box::new(yeelight));
+    let (controller, tests, status) = wled::Controller::new(vision_rx.clone());
+    managed.push(Box::new(controller));
     managed.extend(setup.provider(vision_rx));
     let app = App(Arc::new(Inner {
         screens,
@@ -189,6 +192,21 @@ pub fn router(
             "/yeelight",
             get(move || async move { Json(connections.borrow().clone()) }),
         )
+        .route(
+            "/wled",
+            get(move || async move { Json(status.borrow().clone()) }),
+        )
+        .route(
+            "/wled/test",
+            post(move |Json(test): Json<wled::Test>| async move {
+                match tests.try_send(test) {
+                    Ok(()) => StatusCode::NO_CONTENT,
+                    Err(_) => StatusCode::SERVICE_UNAVAILABLE,
+                }
+            }),
+        )
+        .route("/wled/discover", post(discover_wled))
+        .route("/wled/info", post(wled_info))
         .route("/yeelight/discover", post(discover_yeelight))
         .route(
             "/screens",
@@ -240,6 +258,23 @@ pub fn router(
         ))
         .with_state(app);
     (router, shutdown, light_output, managed)
+}
+
+async fn discover_wled() -> Response {
+    match tokio::task::spawn_blocking(wled::discover).await {
+        Ok(Ok(found)) => Json(found).into_response(),
+        _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+async fn wled_info(Json(ip): Json<std::net::Ipv4Addr>) -> Response {
+    match tokio::task::spawn_blocking(move || wled::info(ip)).await {
+        Ok(Ok(info)) => Json(info).into_response(),
+        _ => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error":"Cannot read WLED info. Check the private IPv4 address and HTTP access."})),
+        ).into_response(),
+    }
 }
 
 async fn discover_yeelight() -> Response {

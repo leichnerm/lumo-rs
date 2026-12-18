@@ -29,7 +29,7 @@ const DARK_SIGNAL: f32 = 0.008;
 pub struct LightOutput {
     pub(crate) id: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pixels: Vec<strip::Pixel>,
+    pub(crate) pixels: Vec<strip::Pixel>,
     pub(crate) rgb: Rgb,
     pub(crate) brightness: f32,
     flash: f32,

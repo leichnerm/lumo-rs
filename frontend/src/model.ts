@@ -124,7 +124,12 @@ export type VirtualOutput = {
   lights: { pixels?: Pixel[]; id: string; rgb: Rgb; sampledRgb: Rgb | null; brightness: number; flash: number }[];
 };
 
-export type DeviceTarget = { provider: "yeelight"; ip: string } | { provider: "screen" } | { provider: "hue"; area: string; channel: number };
+export type Wled = {
+  provider: "wled"; ip: string; count: number; fps: number; enabled: boolean;
+  reverse: boolean; vertical: boolean; right: boolean; bottom: boolean;
+  stop: "restore" | "blackout" | "hold";
+};
+export type DeviceTarget = Wled | { provider: "yeelight"; ip: string } | { provider: "screen" } | { provider: "hue"; area: string; channel: number };
 export type OutputDevice = {
   id: string;
   name: string;

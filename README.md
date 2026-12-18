@@ -184,7 +184,7 @@ The service reports sample counts, median, P95 and maximum over the last 15 seco
 
 ## Devices and channels
 
-Open **Devices** to add a device screen, a Yeelight RGB lamp or an individual Philips Hue channel. Name each device and adjust its brightness independently. New devices start unassigned. Select a saved device to edit or remove it.
+Open **Devices** to add a device screen, a WLED controller, a Yeelight RGB lamp or an individual Philips Hue channel. Name each device and adjust its brightness independently. New devices start unassigned. Select a saved device to edit or remove it.
 
 In **Workspace → Room**, click a light in the 3D view and choose **Assign device**. Several devices can follow one light. Selecting a device already assigned elsewhere asks before moving it. Use **Unassign** to disconnect it from the light. Deleting a light keeps the devices. Existing configurations retain their screen links and saved Hue assignments when upgraded.
 
@@ -201,6 +201,18 @@ The screen starts in **SDR**. Before entering fullscreen, choose **HDR PNG · 2�
 HDR PNG is experimental. The [dynamic range query](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/@media/dynamic-range) checks display capability only. The page warns when HDR is undetected and allows manual testing. A failed image decode switches to SDR. If a browser ignores HDR metadata or colors look washed out, choose SDR. Actual brightness depends on the display, browser and operating system.
 
 Lumo automatically serves the screens over plain HTTP on the default route's private IPv4 address, even when controls are loopback-only. Anyone on that network can view a light's color without signing in. Use a trusted network. The dedicated listener exposes only the display page and its color stream. It prefers the control port plus one (normally 8081) and picks a free port if busy. Each URL uses the stable device ID and stays the same when switching channels. An unassigned screen is black. If the host address or port changes, scan the updated QR code. If a device cannot connect, check the host firewall and Wi-Fi client isolation.
+
+## WLED addressable RGB strips and matrices
+
+1. Configure the LED outputs and current limit in WLED. Enable realtime reception on a trusted LAN and allow [DDP](https://kno.wled.ge/interfaces/ddp/) on UDP 4048. Use the full output with zero offset and linear realtime addressing. Disable additional LED remapping for realtime data when Lumo handles the wiring.
+2. Open **Devices → Add device → WLED · DDP RGB**. Select a discovered controller or enter its private IPv4 address. **Test connection & read LED count** requests `/json/info` over HTTP port 80. You can also enter the count manually. Reserve the IP in DHCP. Discovery uses `_wled._tcp.local.` and runs when opening setup or choosing **Search LAN**.
+3. Save the device. **Identify** shows dim white for two seconds. **RGB chase** follows physical indices for six seconds, cycling through red, green and blue. Both tests temporarily override normal output, including while processing is off.
+4. In **Workspace → Room**, select an addressable RGB strip or matrix with the same LED count and choose **Assign device**. One controller follows one object from index zero. The room budget is 1024 LEDs. Unassign before changing count or mode.
+5. For a matrix, set serpentine wiring in Room and choose the starting corner and row or column scan in Devices. Reverse flips the entire physical sequence. Leave these settings at their defaults for a top-left row scan.
+
+The adapter targets 15–60 FPS and refreshes static frames. **Restore** stops sending on processing Off and lets the WLED realtime timeout expire. **Blackout** keeps sending black and **Hold** repeats the last frame while Lumo runs with the assignment enabled. Removing, disabling or unassigning a controller or exiting Lumo releases it after the receiver timeout. A black scene during processing remains an active frame.
+
+Device statistics describe local UDP sends. Rates count complete frames and include DDP headers in the estimated bandwidth. Skipped slots count missed transmit intervals. Send errors count failed frames. HTTP availability and UDP delivery are independent. Verify physical output with a test pattern.
 
 ## Yeelight Music Mode
 

@@ -1,5 +1,6 @@
 mod hue;
 pub mod screens;
+pub mod wled;
 pub mod yeelight;
 pub(crate) use hue::setup;
 
