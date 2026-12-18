@@ -1,3 +1,4 @@
+import { MatterSetup } from "./matter";
 import { WledSetup, initialWled } from "./wled";
 import { useState } from "react";
 import { HueSetup, type Area } from "./hue";
@@ -61,22 +62,29 @@ export function AssignDevices({ settings, light, disabled }: { settings: Setting
 export function Devices({ settings, online }: { settings: Settings; online: boolean }) {
   const { devices } = settings;
   const [selection, select] = useState(devices[0]?.id ?? "");
+  const [matter, showMatter] = useState(false);
   const device = devices.find(d => d.id === selection);
   return <div className="devices">
     <section className="surface device-list">
       <div className="room-heading">
         <h2>My devices · {devices.length}</h2>
-        {device && <button className="device-action" onClick={() => select("")}>+ Add device</button>}
+        {device && <button className="device-action" onClick={() => { showMatter(false); select(""); }}>+ Add device</button>}
       </div>
       {!devices.length && <p>Add a screen or lamp, then assign it to a light in the 3D room.</p>}
-      {devices.map(d => <button key={d.id} aria-pressed={device?.id === d.id} onClick={() => select(d.id)}>
+      {devices.map(d => <button key={d.id} aria-pressed={!matter && device?.id === d.id} onClick={() => { showMatter(false); select(d.id); }}>
         <span><strong>{d.name}</strong><small>{d.target.provider === "screen" ? "Device screen" : d.target.provider === "wled" ? `WLED · ${d.target.ip} · ${d.target.count} LEDs` : d.target.provider === "yeelight" ? `Yeelight · ${d.target.ip}` : `Philips Hue · Channel ${d.target.channel}`}</small></span>
         <span>{channelName(settings, d)}</span>
       </button>)}
       <a href="#room">Assign channels in Workspace →</a>
+      <h2 className="integration-title">Integrations</h2>
+      <button aria-pressed={matter} onClick={() => showMatter(true)}>
+        <span><strong>Matter</strong><small>Home Assistant and other controllers</small></span>
+        <span>Configure →</span>
+      </button>
+      {matter && !device && <button onClick={() => showMatter(false)}>+ Add device</button>}
     </section>
-    <DeviceEditor key={JSON.stringify([device?.id, device?.name, device?.brightness, device?.target])}
-      settings={settings} online={online} device={device} select={select} />
+    {matter ? <MatterSetup online={online} /> : <DeviceEditor key={JSON.stringify([device?.id, device?.name, device?.brightness, device?.target])}
+      settings={settings} online={online} device={device} select={select} />}
   </div>;
 }
 

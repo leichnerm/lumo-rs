@@ -1,5 +1,8 @@
 //! Local Matter over IP. Endpoint numbers are stable across restarts.
+mod manager;
 use crate::smart_home::{Command, Controls, State};
+pub use manager::{Action, Manager, start};
+use manager::{Options, Runtime};
 #[cfg(target_os = "macos")]
 use rs_matter::transport::network::mdns::astro::AstroMdns as Mdns;
 #[cfg(not(target_os = "macos"))]
@@ -62,9 +65,17 @@ const fn endpoint(id: u16) -> Endpoint<'static> {
         ),
     )
 }
-const NODE: Node<'static> = Node {
-    endpoints: &[root_endpoint!(eth), endpoint(1), endpoint(2), endpoint(3)],
-};
+fn endpoints(options: Options) -> Vec<Endpoint<'static>> {
+    const ROOT: Endpoint<'static> = root_endpoint!(eth);
+    let mut list = vec![ROOT, endpoint(1)];
+    if options.dynamics {
+        list.push(endpoint(2));
+    }
+    if options.immersion {
+        list.push(endpoint(3));
+    }
+    list
+}
 
 fn value(s: State, id: u16) -> f64 {
     match id {
@@ -236,7 +247,7 @@ fn commissioning_data() -> BasicCommData {
     }
 }
 
-fn pairing_page(data: BasicCommData) -> Result<String, Error> {
+fn pairing_text(data: &BasicCommData) -> Result<String, Error> {
     let payload = QrPayload::new(
         DiscoveryCapabilities::IP,
         CommFlowType::Standard,
@@ -248,8 +259,13 @@ fn pairing_page(data: BasicCommData) -> Result<String, Error> {
     );
     let mut buf = [0; 512];
     let (text, _) = payload.as_str(&mut buf)?;
+    Ok(text.to_owned())
+}
+
+fn pairing_page(data: BasicCommData) -> Result<String, Error> {
+    let text = pairing_text(&data)?;
     let mut modules = [0; 4096];
-    let qr = Qr::compute(text, &mut [0; 4096], &mut modules)?;
+    let qr = Qr::compute(&text, &mut [0; 4096], &mut modules)?;
     let size = qr.size() as i32;
     let mut page = format!(
         r#"<!doctype html><meta charset="utf-8"><title>Lumo Matter</title><body style="text-align:center;font:20px system-ui"><h2>Pair Lumo Ambilight</h2><svg width="320" viewBox="-4 -4 {0} {0}" shape-rendering="crispEdges" style="background:white">"#,
@@ -269,39 +285,18 @@ fn pairing_page(data: BasicCommData) -> Result<String, Error> {
     Ok(page)
 }
 
-pub fn start(
-    dir: PathBuf,
+async fn run(
+    dir: &Path,
     pair: bool,
     controls: impl Controls,
-    mut shutdown: watch::Receiver<bool>,
-) -> anyhow::Result<thread::JoinHandle<()>> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    if !dir.exists() {
-        fs::DirBuilder::new().mode(0o700).create(&dir)?;
-    }
-    let meta = dir.symlink_metadata()?;
-    anyhow::ensure!(
-        meta.is_dir() && meta.permissions().mode() & 0o077 == 0,
-        "Matter requires a private directory (mode 0700)"
-    );
-    let runtime = tokio::runtime::Handle::current();
-    Ok(thread::Builder::new()
-        .name("matter".into())
-        .stack_size(32 * 1024 * 1024)
-        .spawn(move || {
-            let result = runtime.block_on(async {
-                tokio::select! {
-                    _=shutdown.changed()=>Ok(()),
-                    result=run(&dir,pair,controls)=>result,
-                }
-            });
-            if let Err(error) = result {
-                tracing::error!(%error,"Matter stopped");
-            }
-        })?)
-}
-
-async fn run(dir: &Path, pair: bool, controls: impl Controls) -> anyhow::Result<()> {
+    options: Options,
+    data: BasicCommData,
+    status: &watch::Sender<(Options, Runtime)>,
+) -> anyhow::Result<()> {
+    let endpoints = endpoints(options);
+    let node = Node {
+        endpoints: &endpoints,
+    };
     let serial_path = dir.join("serial");
     if !serial_path.exists() {
         fs::write(&serial_path, format!("{:016X}", rand::random::<u64>()))?;
@@ -314,7 +309,6 @@ async fn run(dir: &Path, pair: bool, controls: impl Controls) -> anyhow::Result<
         vendor_name: "Lumo",
         ..TEST_DEV_DET
     };
-    let data = commissioning_data();
     let stack = MatterStack::<65536, EthNetwork>::new(
         &info,
         DevCommData::Passcode(data.clone()),
@@ -338,8 +332,6 @@ async fn run(dir: &Path, pair: bool, controls: impl Controls) -> anyhow::Result<
         file.persist(&page)?;
         pairing_file = Some(tempfile::TempPath::try_from_path(&page)?);
         tracing::info!(path=%page.display(),"Open the local Matter pairing page within five minutes");
-    } else {
-        anyhow::ensure!(matter.has_fabrics(), "First launch requires --matter-pair");
     }
     let lights = Lights {
         state: controls.subscribe(),
@@ -362,25 +354,49 @@ async fn run(dir: &Path, pair: bool, controls: impl Controls) -> anyhow::Result<
         )
         .chain(|e, c| e != 0 && (c == POWER.id || c == LEVEL.id), lights);
     let net = PreexistingEthernet::new(StdNetStack::new(), SysNetifs, &(), Mdns::new());
-    let cleanup = async {
-        while pairing_file.is_some() {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            if matches!(
-                matter.comm_window_state(),
-                rs_matter::sc::pase::CommWindowState::Closed
-            ) {
+    let started = std::time::Instant::now();
+    let window = rand::random::<u32>();
+    let monitor = async {
+        loop {
+            let open = matter.comm_window_state().is_open();
+            if !open {
                 drop(pairing_file.take());
-                tracing::info!(
-                    paired = matter.has_fabrics(),
-                    "Matter pairing window closed"
-                );
             }
+            let remaining = if pairing_file.is_some() {
+                300u64.saturating_sub(started.elapsed().as_secs())
+            } else {
+                0
+            };
+            let fabrics = matter.with_state(|s| {
+                s.fabrics
+                    .iter()
+                    .map(|f| {
+                        let label = f.label();
+                        if label.is_empty() {
+                            format!("Fabric {} · Vendor {:04X}", f.fab_idx(), f.vendor_id())
+                        } else {
+                            label.to_owned()
+                        }
+                    })
+                    .collect()
+            });
+            status.send_replace((
+                options,
+                Runtime {
+                    running: true,
+                    remaining,
+                    window: (remaining > 0).then_some(window),
+                    fabrics,
+                    failed: false,
+                },
+            ));
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
-        std::future::pending::<()>().await
     };
     tokio::select! {
-        result = stack.run_eth(net, &crypto, (NODE, handler), kv, ()) => result?,
-        _ = cleanup => (),
+        biased;
+        _ = monitor => (),
+        result = stack.run_eth(net, &crypto, (node, handler), kv, ()) => result?,
     }
     Ok(())
 }

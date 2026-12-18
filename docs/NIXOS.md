@@ -65,14 +65,17 @@ responder. Matter network access is independent of the web listener.
 ```nix
 services.lumo.matter = {
   enable = true;
-  pair = true; # First commissioning only
+  pair = false; # Open the window from Devices → Integrations → Matter
 };
 networking.firewall.interfaces.enp3s0.allowedUDPPorts = [ 5353 5540 ];
 ```
 
 Replace `enp3s0` with the LAN interface. Alternatively set
 `services.lumo.matter.openFirewall = true;` to allow both ports on every
-interface. Rebuild and open the pairing page within five minutes. For a
+interface. After rebuilding, open Devices → Integrations → Matter. Choose
+lights and open pairing there. Saved web preferences override the initial
+enable setting. For CLI-only commissioning set `pair = true;` and open
+the local pairing page within five minutes of service start. For a
 headless host, run the following from the computer with the browser, using
 an SSH account with permission to read the file through sudo.
 

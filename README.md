@@ -348,6 +348,20 @@ Controllers may reject uncertified devices. Matter is disabled by default.
 Enabling it opens a separate UDP listener on port 5540 even with a loopback
 web bind. Allow local IPv6 and multicast DNS between Lumo and the controller.
 
+Open **Devices → Integrations → Matter**, switch it on and choose the
+optional Dynamics and Immersion lights. Select **Open pairing window**.
+In Home Assistant add a Matter device and scan the QR code or enter the
+manual code within five minutes. Only the initiating view receives the
+code. Cancel and reopen the window if you navigate away. The status shows
+paired networks, not live controller connections. To change the lights later,
+reset pairings and pair again. Switching Matter off preserves credentials.
+
+Anyone with control access can open pairing or erase pairings. Protect LAN
+controls with a password and use a trusted network. Web settings persist in
+`<config>.matter/options.json` and take precedence over startup defaults.
+
+For initial setup without the web UI follow these steps.
+
 1. Run `cargo run --locked -- --matter-pair` on the Mac. Use the same
    `--config` path as usual if you have one. Stop any previous instance first.
 2. Open the local file named in the startup message, by default

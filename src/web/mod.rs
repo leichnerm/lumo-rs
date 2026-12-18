@@ -193,6 +193,7 @@ pub fn router(
             put(put_lighting_preview).delete(clear_lighting_preview),
         )
         .route("/status", get(get_status))
+        .route("/matter", get(matter_status).post(matter_command))
         .route("/hue", post(hue))
         .route(
             "/yeelight",
@@ -264,6 +265,25 @@ pub fn router(
         ))
         .with_state(app.clone());
     (router, shutdown, light_output, managed, app)
+}
+
+async fn matter_status(
+    axum::Extension(manager): axum::Extension<crate::matter::Manager>,
+) -> impl IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(manager.status()),
+    )
+}
+async fn matter_command(
+    axum::Extension(manager): axum::Extension<crate::matter::Manager>,
+    Json(action): Json<crate::matter::Action>,
+) -> Result<impl IntoResponse, ApiError> {
+    let result = manager
+        .update(action)
+        .await
+        .map_err(|message| ApiError(StatusCode::CONFLICT, message.into()))?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)))
 }
 
 async fn discover_wled() -> Response {

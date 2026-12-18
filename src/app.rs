@@ -38,16 +38,9 @@ pub async fn run(
     let matter_dir = path.with_added_extension("matter");
     let (router, shutdown, feed, managed, controls) =
         web::router(path, config_lock, settings, address, access, setup);
-    let node = if matter {
-        Some(crate::matter::start(
-            matter_dir,
-            pair,
-            controls,
-            shutdown.subscribe(),
-        )?)
-    } else {
-        None
-    };
+    let (manager, node) =
+        crate::matter::start(matter_dir, matter, pair, controls, shutdown.subscribe())?;
+    let router = router.layer(axum::Extension(manager));
     tracing::info!(%address, opencv = crate::capture::version(), "Lumo is listening");
     providers.extend(managed);
     let workers = crate::output::start(providers, feed);
@@ -62,9 +55,7 @@ pub async fn run(
     })
     .await;
     shutdown.send_replace(true);
-    if let Some(node) = node {
-        let _ = node.join();
-    }
+    let _ = node.join();
     for worker in workers {
         worker.await?;
     }

@@ -154,10 +154,12 @@ device credentials and per-light output stay outside this interface.
 
 The optional rs-matter node runs on a dedicated thread using the Tokio runtime
 handle. Bonjour advertises it on macOS and the built-in responder handles other
-targets. The adapter exposes three fixed Dimmable Light endpoints. Their
+targets. The adapter exposes one required and two optional Dimmable Light endpoints with stable IDs. Their
 On/Off and Level Control handlers read the shared state and await successful
 commands before acknowledging changes. A watch receiver invalidates affected
-clusters for Matter subscribers. Pairing data is generated for each process.
+clusters for Matter subscribers. A supervisor serializes management requests and restarts only the adapter
+when options change. Each window uses new pairing data. The session-protected
+Matter API returns the code only to the opening POST and disables caching.
 The local pairing page is removed when the window closes or the adapter exits
 normally. Saved fabrics and the device serial live next to the configuration.
 See [setup and limitations](../README.md#matter-over-ip-experimental).

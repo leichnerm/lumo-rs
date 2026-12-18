@@ -46,6 +46,12 @@ Selecting a lamp shows its effective heatmap on the TV, local color, ambient col
 
 ## Devices
 
+Under Integrations select Matter to open its editor. Turning it on does not
+open commissioning. Choose the optional lights before pairing. The pairing
+view displays the QR code, manual code, countdown and Cancel pairing.
+Paired networks display fabric labels or vendor IDs. Reset pairings requires
+confirmation and clears Matter credentials while preserving lighting settings.
+
 Devices (`#devices`) lists named outputs and their assigned lights. Add a screen, select a Yeelight RGB lamp by discovery or private IPv4 address, or pair a Philips Hue bridge and add individual channels from the saved Entertainment area. Edit the device name, brightness, Yeelight address or Hue channel here. Assigned Yeelight lamps show connection status in the editor. Each saved screen has a local QR code and direct link. The screen fills the viewport with its assigned color and offers SDR and optional HDR PNG at 1× to 4× gain. The mode selector and translucent fullscreen button disappear in fullscreen.
 
 ## Camera
