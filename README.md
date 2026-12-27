@@ -81,7 +81,19 @@ In **Camera → Screen calibration**, drag the four corner handles or edit their
 
 Use **Inspector** to compare raw, rectified and corrected frames and switch among spatial color, luminance change and last flash maps. The authenticated local `GET /api/scene` endpoint serves the latest analyzed frame as JSON, or HTTP 204 while no current scene is available.
 
-**Live** shows the colors and brightness of the virtual RGB lights. It also exposes brightness, dynamics, saturation, the floor and flash controls. The backend computes lighting at 60 Hz with no web client required. The authenticated local `GET /api/lights` endpoint serves the latest light states with separate sRGB and brightness values. `GET /api/lights/{id}/weights` serves the corresponding spatial sampling weights for mapped lights. The five strategies and per-light overrides can be configured through `PATCH /api/config`. See [lighting settings and examples](docs/LIGHTING.md#configuration-and-output).
+**Live** shows the colors and brightness of the virtual RGB lights. Adjust Brightness and Dynamics directly. Live shows Movie style for video and Music style for music, including during Auto playback. Open Advanced lighting for immersion, saturation, floor, flashes and response tuning. The backend computes lighting at 60 Hz with no web client required. The authenticated local `GET /api/lights` endpoint serves the latest light states with separate sRGB and brightness values. `GET /api/lights/{id}/weights` serves the corresponding spatial sampling weights for mapped lights. The five strategies and per-light overrides can be configured through `PATCH /api/config`. See [lighting settings and examples](docs/LIGHTING.md#configuration-and-output).
+
+### Movie and music styles
+
+On **Live**, choose **Halo** for a steady screen wash or **Flow** for a broad moving gradient that stops on a still picture. **Aurora** bends bands of local and room-wide screen color around the fixtures and settles on a still picture. All three suppress movie flashes and decorative textures. **Classic** preserves the previous video behavior. With Auto selected, edit the movie style while video is active and the music style during grouped playback.
+
+For music, try **Aurora** for slow curtains across the room. Bass bends the curtains, mids set their speed and highs add texture. **Spectrum** follows the strip direction, matrix coordinates and physical arrangement of panels. Choose Bars, Mirrored, Radial or Waterfall under **Spectrum layout**. Point lamps carry the background. **Spectrum Classic** keeps the original horizontal room mapping. **Stage** alternates sides, spreads from the center and sweeps through the room. Each pattern lasts 16 beats including a four-beat crossfade. Timing follows estimated tempo with a 72 BPM fallback.
+
+Open **Preview styles** for animated illustrations. Clicking a style applies it to the room. With any of the six music styles, use **Live → On each track** to change the style, colors or both. The default keeps your settings. Under **Favorites**, select which styles and palettes may rotate. An empty group allows every choice in that group. Lumo listens for 15 seconds of music, then blends into its choice over two seconds. Live shows the choice and the musical cue. Without a title, selection follows stream starts and can span several gapless songs. [Selection details](docs/MUSIC.md#automatic-selection-in-live).
+
+Music **Halo**, **Flow**, **Echo**, **Aurora**, **Spectrum** and **Stage** share a saved palette independent of the movie style and Studio layers. Echo sends waves from the TV or your speakers at 3 m/s. Open **Music Studio → Speakers** and use **Save speakers only** to keep Echo active. Enable **Flashes** for Echo waves. Live remembers Brightness and Dynamics separately for movies and music. Existing settings supply both starting levels. The first adjustment in Live or via Matter separates the two sets. Hybrid uses movie levels. Saturation, flash permission and individual fixture overrides stay shared.
+
+In Auto, music temporarily suspends picture analysis and processed video previews. Capture continues so Lumo can resume from the latest TV frame. Select Video for uninterrupted calibration or inspection.
 
 ## Edit the room
 
@@ -137,6 +149,7 @@ node scripts/foundation-smoke.mjs target/release/lumo "$video"
 | [Lighting](docs/LIGHTING.md) | Map scene data to timed RGB output |
 | [UI](docs/UI.md) | Build and review the control pages |
 | [Music Assistant and standby](docs/MUSIC.md) | Review experimental music modes, automatic wake and idle behavior |
+| [Movie and music lighting proposal](docs/VISUALIZATIONS.md) | Explore automatic source selection, 5–7 FPS video, room-wide styles and independent palettes |
 | [Roadmap](docs/ROADMAP.md) | Track dependencies, tests and release evidence |
 | [Future](docs/FUTURE.md) | Find deferred features and extension points |
 | [Contributor instructions](AGENTS.md) | Resume implementation in a new session |
@@ -420,6 +433,8 @@ node scripts/sendspin-probe.mjs 192.168.1.42 --watch
 This temporary diagnostic uses an unencrypted Sendspin WebSocket on port 8927. It advertises Lumo Probe as a visualizer. Join it to an active Sendspin audio group in Music Assistant during the run. The script prints role negotiation, stream transitions and aggregate binary message counts. A successful handshake alone does not confirm playback. The probe does not control playback, render lights or synchronize clocks. It needs no API token. Leave server security settings unchanged if the server refuses this connection.
 
 ## Music Studio
+
+Choose a **Preset**, click a color swatch and use **Apply scene**. **Change on each track** can vary the preset, colors or both. Leave it off for a fixed combination. Expand **Speakers** for placement and **Advanced** for individual layers.
 
 Open [Music Studio](http://127.0.0.1:8080/#music). **Demo** previews two point lights, two 120-LED strips, a 16 × 12 matrix and nine panels. **Test** uses your room with a synthetic 120 BPM signal. Select a speaker, drag its XYZ handles or enter its position in metres. **Apply scene** saves the layers and your room's speakers and selects Studio as the music effect. Choose Music, Auto or Hybrid in Source settings and group Lumo Room in Music Assistant. **Live** shows the actual output. Previewing a draft leaves the active scene running. See [layers and speaker waves](docs/MUSIC.md#music-studio).
 

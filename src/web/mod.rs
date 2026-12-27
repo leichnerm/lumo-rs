@@ -189,7 +189,7 @@ pub fn router(
     let (controller, tests, status) = wled::Controller::new(vision_rx.clone());
     managed.push(Box::new(controller));
     managed.extend(setup.provider(vision_rx));
-    let controls = watch::channel(snapshot.borrow().controls()).0;
+    let controls = watch::channel(snapshot.borrow().controls(false)).0;
     let app = App(Arc::new(Inner {
         input,
         activity,
@@ -212,6 +212,18 @@ pub fn router(
         lighting_preview,
         identify,
     }));
+
+    // Matter subscribers must see the selected levels even when Auto changes
+    // activity without a configuration write.
+    let weak = Arc::downgrade(&app.0);
+    let mut changes = app.0.activity.clone();
+    tokio::spawn(async move {
+        while changes.changed().await.is_ok() {
+            let Some(inner) = weak.upgrade() else { break };
+            let app = App(inner);
+            app.publish_controls(&app.0.snapshot.borrow());
+        }
+    });
 
     let api = Router::new()
         .route("/config", get(get_config).patch(patch_config))
@@ -417,10 +429,24 @@ async fn save_change(
         let current = app.0.snapshot.borrow().settings.clone();
         let edit = match change {
             Change::Edit(edit) => edit,
-            Change::Level(key, value) => Edit {
-                expected_revision: current.revision,
-                changes: json!({"lighting": {(key): value}}),
-            },
+            Change::Level(key, value) => {
+                let music = current
+                    .input
+                    .uses_music_levels(app.0.activity.borrow().music_active);
+                let mut patch = json!({(key):value});
+                if matches!(key, "brightness" | "dynamics") {
+                    let mut levels = json!(current.lighting.levels(true));
+                    if music {
+                        levels[key] = json!(value);
+                        patch = json!({});
+                    }
+                    patch["musicLevels"] = levels;
+                }
+                Edit {
+                    expected_revision: current.revision,
+                    changes: json!({"lighting":patch}),
+                }
+            }
         };
         if edit.expected_revision != current.revision {
             return Err(ApiError(
@@ -565,21 +591,22 @@ struct Running {
 }
 
 impl Snapshot {
-    fn controls(&self) -> smart_home::State {
+    fn controls(&self, playing: bool) -> smart_home::State {
         let lighting = &self.settings.lighting;
+        let levels = lighting.levels(self.settings.input.uses_music_levels(playing));
         smart_home::State {
             processing: self.desired_running,
-            brightness: lighting.brightness,
-            dynamics: lighting.dynamics,
+            brightness: levels.brightness,
+            dynamics: levels.dynamics,
             immersion: lighting.immersion,
         }
     }
 }
 
 impl App {
-    // Called under the snapshot write lock to preserve publication order.
+    // Called under the snapshot lock to preserve publication order.
     fn publish_controls(&self, snapshot: &Snapshot) {
-        let next = snapshot.controls();
+        let next = snapshot.controls(self.0.activity.borrow().music_active);
         self.0.controls.send_if_modified(|state| {
             let changed = *state != next;
             *state = next;
@@ -978,6 +1005,9 @@ async fn studio_preview(
         ..Default::default()
     };
     settings.input.effect = config::MusicEffect::Studio;
+    let levels = settings.lighting.levels(true);
+    settings.lighting.brightness = levels.brightness;
+    settings.lighting.dynamics = levels.dynamics;
     settings
         .validate()
         .map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;

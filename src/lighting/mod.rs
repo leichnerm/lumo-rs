@@ -1,6 +1,10 @@
+mod cadence;
 mod effects;
+mod field;
+use crate::config::{MovieStyle, MusicEffect};
 mod mapping;
 pub mod music;
+mod scenes;
 pub(crate) mod stability;
 mod strip;
 pub(crate) mod studio;
@@ -110,6 +114,8 @@ impl Output {
 
 #[derive(Default)]
 struct Engine {
+    cadence: cadence::Cadence,
+    movie_phase: f32,
     player: Option<studio::Player>,
     audio: Option<crate::music::Features>,
     lights: HashMap<String, strip::Group>,
@@ -194,12 +200,17 @@ impl Lamp {
             return;
         }
         let weights = &self.map.as_ref().unwrap().1;
-        let mode = o.mode.unwrap_or(l.mode);
+        let mode = if matches!(l.movie_style, MovieStyle::Halo | MovieStyle::Aurora) {
+            o.mode.unwrap_or(ColorMode::Natural)
+        } else {
+            o.mode.unwrap_or(l.mode)
+        };
         let (rgb, luminance) = if let Mapping::Fixed { rgb } = light.mapping {
             self.winner = None;
             self.sampled_rgb = None;
             (rgb.map(|c| srgb_to_linear(f32::from(c) / 255.)), 1.)
         } else {
+            let aurora = l.movie_style == MovieStyle::Aurora;
             let mut natural = [0.; 3];
             let mut support = [0.; PALETTE_LIMIT];
             let mut luminance = 0.;
@@ -241,7 +252,15 @@ impl Lamp {
                 self.winner = Some(scene.palette[winner].lab);
                 scene.palette[winner].rgb
             };
-            if textured && luminance >= DARK_SIGNAL {
+            if aurora && luminance >= DARK_SIGNAL {
+                let gains = o.rgb_gains.unwrap_or([1.; 3]);
+                let washed = ambient_linear(scene);
+                let tint: Rgb = std::array::from_fn(|i| washed[i] * gains[i] as f32);
+                let peak = tint.into_iter().fold(0., f32::max);
+                if peak > 0. {
+                    self.secondary = Some(oklab(tint.map(|v| v / peak)));
+                }
+            } else if textured && luminance >= DARK_SIGNAL {
                 let gains = o.rgb_gains.unwrap_or([1.; 3]);
                 self.secondary = scene
                     .palette
@@ -365,6 +384,9 @@ impl Engine {
         {
             self.cut_at = scene.as_ref().map(|s| s.received);
         }
+        if refresh && let Some(next) = &scene {
+            self.cadence.observe(self.last_input.as_deref(), next);
+        }
         self.input = input;
         self.last_input = scene.clone();
         let event = scene.as_ref().and_then(|s| {
@@ -392,6 +414,24 @@ impl Engine {
         let mut lights = Vec::with_capacity(settings.room.lights.len());
         let l = &settings.lighting;
         let r = &l.response;
+        let movie = scene.is_some() && self.audio.is_none() && l.movie_style != MovieStyle::Classic;
+        if movie
+            && matches!(l.movie_style, MovieStyle::Flow | MovieStyle::Aurora)
+            && capture.state != "ended"
+            && let Some(s) = &scene
+            && s.events.still_since.is_none()
+        {
+            self.movie_phase = (self.movie_phase
+                + dt.min(0.1) * l.dynamics as f32 * (0.32 + s.events.activity))
+                .rem_euclid(std::f32::consts::TAU);
+        }
+        let music_field =
+            self.audio.is_some() && scene.is_none() && settings.input.effect.is_room();
+        let echo = music_field
+            && self
+                .player
+                .as_ref()
+                .is_some_and(|p| p.effect() == MusicEffect::Echo);
         for light in &settings.room.lights {
             let group = match self.lights.get_mut(&light.id) {
                 Some(group) => group,
@@ -403,7 +443,8 @@ impl Engine {
                 .as_ref()
                 .filter(|s| s.mode == crate::config::StripMode::Addressable && s.count > 1);
             let levels = strip::Strengths::from_overrides(&light.overrides);
-            let textured = layout.is_some()
+            let textured = !movie
+                && layout.is_some()
                 && levels.enabled()
                 && l.algorithms.radiance
                 && l.algorithms.base_colors
@@ -437,7 +478,14 @@ impl Engine {
                     .filter(|_| studio_mode && !matches!(light.mapping, Mapping::Fixed { .. }));
                 let composition =
                     studio.map(|player| player.target(settings, fixture, light, index));
-                if music_only && let Some(result) = composition {
+                let fixed = matches!(light.mapping, Mapping::Fixed { .. });
+                if music_field
+                    && !fixed
+                    && let Some(player) = &self.player
+                {
+                    (lamp.target, lamp.intensity) =
+                        player.room_target(settings, fixture, light, index);
+                } else if music_only && let Some(result) = composition {
                     (lamp.target, lamp.intensity) = result;
                 } else if let Some(audio) = self.audio.filter(|_| music_only) {
                     (lamp.target, lamp.intensity) = music::target(
@@ -449,6 +497,7 @@ impl Engine {
                 }
                 let live = (scene.is_some() || music_only) && l.brightness > 0.;
                 let flashes = live
+                    && !movie
                     && l.flashes
                     && light.overrides.flashes.unwrap_or(true)
                     && !matches!(light.mapping, Mapping::Fixed { .. });
@@ -481,13 +530,36 @@ impl Engine {
                     let (_, level) = music::energy(&audio, settings, light);
                     target *= 0.45 + 0.55 * composition.map_or(level, |v| v.1);
                 }
+                if movie && !fixed && l.movie_style == MovieStyle::Flow {
+                    let flow = field::flow(light.position, self.movie_phase);
+                    target *= 1. - dynamics * 0.28 * (1. - flow);
+                }
+                let ribbon = if movie && !fixed && l.movie_style == MovieStyle::Aurora {
+                    let ribbon = field::curtain(light.position, self.movie_phase, 0.65, 0.16);
+                    let floor = light.overrides.floor.unwrap_or(l.floor) as f32
+                        * l.brightness as f32
+                        * light.overrides.gain.unwrap_or(1.) as f32;
+                    target -= (target - floor).max(0.) * dynamics * 0.36 * (1. - ribbon * ribbon);
+                    Some(ribbon)
+                } else {
+                    None
+                };
                 let base_tau = time_constant(light.overrides.dynamics.unwrap_or(l.dynamics));
                 let tau = if off || l.brightness == 0. {
                     0.
                 } else if !live {
                     0.28
-                } else if composition.is_some() && dynamics > 0. {
-                    base_tau.min(0.055)
+                } else if (music_field || movie) && !fixed {
+                    let response = if target >= lamp.base {
+                        r.attack
+                    } else {
+                        r.release
+                    };
+
+                    let minimum = if echo { 0.045 } else { 0.12 };
+                    response
+                        .map_or(if echo { base_tau * 0.4 } else { base_tau }, |v| v as f32)
+                        .max(minimum)
                 } else if target >= lamp.base {
                     r.attack.map_or(base_tau, |v| v as f32)
                 } else {
@@ -496,19 +568,23 @@ impl Engine {
                 let cut = self.cut_at.is_some_and(|at| {
                     now.saturating_duration_since(at) < Duration::from_millis(150)
                 });
-                let blend = alpha(
-                    dt,
-                    if live && cut {
-                        tau * (1. - r.cut as f32)
-                    } else {
-                        tau
-                    },
-                );
+                let blend = if movie && !fixed && tau >= 0.12 {
+                    self.cadence.blend(dt, tau)
+                } else if live && cut && !movie {
+                    alpha(dt, tau * (1. - r.cut as f32))
+                } else {
+                    alpha(dt, tau)
+                };
                 lamp.base += blend * (target - lamp.base);
                 if lamp.base < 0.00001 {
                     lamp.base = 0.;
                 }
                 let mut color_target = lamp.target;
+                if let (Some(ribbon), Some(tint)) = (ribbon, lamp.secondary) {
+                    for (value, other) in color_target.iter_mut().zip(tint) {
+                        *value += (other - *value) * dynamics * 0.55 * ribbon;
+                    }
+                }
                 let mut modulation = 0.;
                 if active && let Some(strip) = layout {
                     let (delta, mix) = texture.sample(strip, index, dynamics, levels);
@@ -603,6 +679,7 @@ impl Engine {
             self.lights
                 .retain(|id, _| settings.room.lights.iter().any(|light| &light.id == id));
         }
+        self.cadence.advance(dt);
         Output {
             music: self.player.as_ref().and_then(studio::Player::meter),
             revision: settings.revision,
@@ -627,14 +704,17 @@ impl Engine {
     }
 }
 
-fn ambient_rgb(scene: &SceneState) -> Rgb {
+fn ambient_linear(scene: &SceneState) -> Rgb {
     let mut rgb = [0.; 3];
     for color in &scene.palette {
         for (sum, component) in rgb.iter_mut().zip(color.rgb) {
             *sum += color.weight * component;
         }
     }
-    rgb.map(color::linear_to_srgb)
+    rgb
+}
+fn ambient_rgb(scene: &SceneState) -> Rgb {
+    ambient_linear(scene).map(color::linear_to_srgb)
 }
 
 #[derive(Serialize)]
@@ -750,6 +830,8 @@ pub fn start(
         let mut timer = tokio::time::interval(Duration::from_secs_f64(1. / 60.));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut coordinator = music::Coordinator::default();
+        let mut handoff = music::Handoff::default();
+        let mut music_settings: Option<(Arc<Settings>, Arc<Settings>)> = None;
         let mut parked = false;
         loop {
             tokio::select! {
@@ -781,7 +863,36 @@ pub fn start(
                         && now.saturating_duration_since(s.received) < MAX_SCENE_AGE)
                         || (capture.state == "ended" && !settings.input.automatic_standby))
             });
+            // The analyzed scene is cleared during music. Only a fresh raw
+            // capture can justify bridging an interruption back to TV.
+            let auto = settings.input.mode == crate::config::InputMode::Auto;
+            let available = video
+                || (auto
+                    && capture.state == "streaming"
+                    && vision.latest_capture().is_some_and(|f| {
+                        f.generation == capture.generation
+                            && now.saturating_duration_since(f.received) < MAX_SCENE_AGE
+                    }));
+            let audio = handoff.select(now, settings.input, command, audio, available);
             let activity = coordinator.update(now, settings.input, command, audio, video);
+            vision.suspend(auto && activity.music_active);
+            let settings = if settings.input.uses_music_levels(activity.music_active)
+                && let Some(levels) = settings.lighting.music_levels
+            {
+                if music_settings
+                    .as_ref()
+                    .is_none_or(|(source, _)| !Arc::ptr_eq(source, &settings))
+                {
+                    let mut effective = (*settings).clone();
+                    effective.lighting.brightness = levels.brightness;
+                    effective.lighting.dynamics = levels.dynamics;
+                    music_settings = Some((settings, Arc::new(effective)));
+                }
+                music_settings.as_ref().unwrap().1.clone()
+            } else {
+                music_settings = None;
+                settings
+            };
             inputs.status.send_if_modified(|old| {
                 let changed = *old != activity;
                 *old = activity;
@@ -1287,6 +1398,174 @@ mod tests {
                 assert!(peaks[0].1 < peaks[1].1 && peaks[1].1 < 40, "{peaks:?}");
                 assert!(peaks[3].1 > 40 && peaks[3].0 > 0.1, "{peaks:?}");
             }
+        }
+    }
+
+    #[test]
+    fn aurora_follows_screen_colors_and_freezes_on_still_frames() {
+        let mut settings = Settings::default();
+        settings.lighting.movie_style = MovieStyle::Aurora;
+        settings.lighting.dynamics = 1.;
+        let start = Instant::now();
+        let mut process = fixture_processor();
+        let mut engine = Engine::default();
+        let capture = capture("streaming", 1);
+        let mut frozen = None;
+        for i in 0..36 {
+            let now = start + Duration::from_millis(i * 200);
+            let mut f = frame(start, i, 1, [220, 30, 10], [10, 30, 220]);
+            f.received = now;
+            let scene = process(&f, &settings);
+            let result = engine.tick(now, &settings, Some(scene.clone()), &capture, start);
+            if i >= 25 {
+                assert!(scene.events.still_since.is_some());
+                assert!(engine.movie_phase > 0.);
+                assert_eq!(
+                    *frozen.get_or_insert(engine.movie_phase),
+                    engine.movie_phase
+                );
+                assert!(result.lights[0].rgb[0] > result.lights[0].rgb[2]);
+                assert!(result.lights[1].rgb[2] > result.lights[1].rgb[0]);
+                assert!(
+                    result
+                        .lights
+                        .iter()
+                        .all(|l| l.flash == 0. && l.accent == 0.)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn halo_spreads_slow_frame_changes_and_resets_after_a_drop() {
+        let start = Instant::now();
+        let mut settings = Settings::default();
+        settings.lighting.movie_style = MovieStyle::Halo;
+        settings.lighting.dynamics = 1.;
+        let capture = capture("streaming", 1);
+        let mut engine = Engine::default();
+        let mut process = fixture_processor();
+        let mut tick = |i: u64, next: Option<(u64, u8)>| {
+            let now = start + Duration::from_secs_f64(i as f64 / 60.);
+            let scene = next.map(|(seq, v)| {
+                let mut f = frame(start, seq, 1, [v; 3], [v; 3]);
+                f.received = now;
+                process(&f, &settings)
+            });
+            engine.tick(now, &settings, scene, &capture, start).lights[0].brightness
+        };
+        let mut last = tick(0, Some((0, 120)));
+        for i in 1..12 {
+            last = tick(i, None);
+        }
+        let mut steps = Vec::new();
+        for i in 12..24 {
+            let value = tick(i, (i == 12).then_some((1, 130)));
+            steps.push(value - last);
+            last = value;
+        }
+        assert!(steps[0] > 0.);
+        assert!(
+            steps.iter().all(|v| (v - steps[0]).abs() < 1e-5),
+            "{steps:?}"
+        );
+        for i in 24..36 {
+            last = tick(i, None);
+        }
+        let first = tick(36, Some((3, 140)));
+        let second = tick(37, None);
+        assert!(first - last > second - first && second > first);
+    }
+
+    #[test]
+    fn streamer_still_frame_stops_strip_texture() {
+        use crate::config::{Strip, StripMode};
+        let mut settings = Settings::default();
+        settings.room.lights.truncate(1);
+        settings.room.lights[0].strip = Some(Strip {
+            matrix: None,
+            panels: None,
+            count: 60,
+            spacing_mm: 25.,
+            yaw: 0.,
+            pitch: 0.,
+            mode: StripMode::Addressable,
+            tint: [255; 3],
+        });
+        let start = Instant::now();
+        for gaps in [
+            &[200][..],
+            &[167],
+            &[143],
+            &[100],
+            &[144, 167, 180, 155, 200],
+        ] {
+            let mut process = fixture_processor();
+            let mut engine = Engine::default();
+            let mut now = start;
+            let mut reference = None;
+            for i in 0..40 {
+                let mut f = frame(start, i, 1, [160; 3], [160; 3]);
+                f.received = now;
+                let scene = process(&f, &settings);
+                let out = engine.tick(
+                    now,
+                    &settings,
+                    Some(scene.clone()),
+                    &capture("streaming", 1),
+                    start,
+                );
+                if now.duration_since(start) >= Duration::from_secs(3) {
+                    assert!(scene.events.still_since.is_some());
+                    let pixels = &out.lights[0].pixels;
+                    let baseline = reference.get_or_insert_with(|| pixels.clone());
+                    for (pixel, first) in pixels.iter().zip(baseline) {
+                        assert!((pixel.brightness - first.brightness).abs() < 0.001);
+                    }
+                }
+                now += Duration::from_millis(gaps[i as usize % gaps.len()]);
+            }
+        }
+    }
+
+    #[test]
+    fn studio_dynamics_changes_response_across_the_range() {
+        let start = Instant::now();
+        for preset in ["Electronic", "Minimal", "Piano", "Aurora"] {
+            let steps = [0.1, 0.5, 0.8].map(|dynamics| {
+                let mut settings = Settings::default();
+                settings.input.effect = crate::config::MusicEffect::Studio;
+                settings.studio.per_track = crate::config::studio::PerTrack::Both;
+                settings.lighting.dynamics = dynamics;
+                let mut engine = Engine {
+                    last_tick: Some(start),
+                    audio: Some(crate::music::Features {
+                        sampled: Some(start),
+                        level: Some(0.8),
+                        bands: Some([0.8; 32]),
+                        choice: Some(crate::music::Choice {
+                            preset,
+                            palette: "Glacier",
+                        }),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                engine
+                    .tick(
+                        start + Duration::from_secs_f64(1. / 60.),
+                        &settings,
+                        None,
+                        &capture("waiting", 0),
+                        start,
+                    )
+                    .lights[1]
+                    .brightness
+            });
+            assert!(
+                steps[0] < steps[1] && steps[1] < steps[2],
+                "{preset} {steps:?}"
+            );
         }
     }
 

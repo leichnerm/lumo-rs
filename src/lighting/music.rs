@@ -86,6 +86,47 @@ impl Coordinator {
     }
 }
 
+/// Bridge short track gaps only when Auto would otherwise switch to TV.
+#[derive(Default)]
+pub(super) struct Handoff(Option<Feed>);
+
+impl Handoff {
+    pub fn select(
+        &mut self,
+        now: Instant,
+        input: crate::config::Input,
+        cmd: Command,
+        mut feed: Feed,
+        video: bool,
+    ) -> Feed {
+        if !cmd.running
+            || input.mode != InputMode::Auto
+            || feed.epoch != cmd.epoch
+            || feed.connection != Connection::Connected
+        {
+            self.0 = None;
+        } else if feed.features.sampled.is_some() {
+            self.0 = Some(feed);
+        } else if video
+            && let Some(last) = self.0
+            && last.epoch == cmd.epoch
+            && last
+                .features
+                .sampled
+                .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_millis(1200))
+        {
+            feed.features = Features {
+                beat: None,
+                pulse: None,
+                ..last.features
+            };
+        } else {
+            self.0 = None;
+        }
+        feed
+    }
+}
+
 pub(super) fn energy(audio: &Features, settings: &Settings, light: &PointLight) -> (f32, f32) {
     let x = ((light.position[0] + settings.room.tv.center[0]) / settings.room.size[0]).clamp(0., 1.)
         as f32;
@@ -147,6 +188,84 @@ pub(super) fn target(
 mod tests {
     use super::*;
     use crate::config::Input;
+
+    #[test]
+    fn auto_bridges_only_short_music_gaps_with_video() {
+        let start = Instant::now();
+        let input = Input {
+            mode: InputMode::Auto,
+            ..Default::default()
+        };
+        let cmd = Command::new(input, true, Command::default());
+        let empty = Feed {
+            epoch: cmd.epoch,
+            connection: Connection::Connected,
+            ..Default::default()
+        };
+        let mut playing = empty;
+        playing.features.sampled = Some(start);
+        playing.features.beat = Some(start);
+        let mut gap = Handoff::default();
+        gap.select(start, input, cmd, playing, true);
+        let held = gap.select(start + Duration::from_secs(1), input, cmd, empty, true);
+        assert_eq!(held.features.sampled, Some(start));
+        assert!(held.features.beat.is_none());
+        assert!(
+            gap.select(start + Duration::from_millis(1200), input, cmd, empty, true)
+                .features
+                .sampled
+                .is_none()
+        );
+        gap.select(start, input, cmd, playing, true);
+        assert!(
+            gap.select(start, input, cmd, empty, false)
+                .features
+                .sampled
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn auto_recovers_from_disconnect_and_parks_after_both_signals_end() {
+        let start = Instant::now();
+        let input = Input {
+            mode: InputMode::Auto,
+            automatic_standby: true,
+            ..Default::default()
+        };
+        let cmd = Command::new(input, true, Command::default());
+        let mut gap = Handoff::default();
+        let mut coordinator = Coordinator::default();
+        let mut step = |ms, connection, sampled: bool, video| {
+            let now = start + Duration::from_millis(ms);
+            let feed = Feed {
+                epoch: cmd.epoch,
+                connection,
+                features: Features {
+                    sampled: sampled.then_some(now),
+                    ..Default::default()
+                },
+            };
+            let selected = gap.select(now, input, cmd, feed, video);
+            coordinator.update(now, input, cmd, selected, video)
+        };
+        use Connection::{Connected, Retrying};
+        assert!(step(0, Connected, true, true).music_active);
+        assert!(step(200, Connected, false, true).music_active);
+        assert!(step(300, Retrying, false, true).video_active);
+        assert!(step(400, Connected, false, true).video_active);
+        assert!(step(500, Connected, true, true).music_active);
+        assert_eq!(
+            step(600, Connected, false, false).power_state,
+            Power::Draining
+        );
+        assert_eq!(
+            step(1100, Connected, false, false).power_state,
+            Power::Standby
+        );
+        assert!(step(1150, Connected, false, true).video_active);
+        assert!(step(1200, Connected, true, true).music_active);
+    }
 
     #[test]
     fn input_priority_and_manual_off() {
@@ -222,4 +341,93 @@ mod tests {
         assert_eq!(state(1001, false), Power::Draining);
         assert_eq!(state(1002, false), Power::Standby);
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn auto_parks_vision_and_resumes_with_a_new_frame() {
+    use crate::{capture::Capture, music::Features};
+    use tokio::time::{sleep, timeout};
+    timeout(Duration::from_secs(8), async {
+        let settings = Settings::default().apply(serde_json::json!({
+            "input":{"mode":"auto","effect":"halo","server":"192.168.1.10","automaticStandby":true},
+            "lighting":{"musicLevels":{"brightness":0.0,"dynamics":0.8}}
+        })).unwrap();
+        let metrics = Arc::new(crate::performance::Metrics::default());
+        let capture = Capture::start(settings.source.clone(), true, metrics.clone());
+        let cmd = Command::new(settings.input, true, Command::default());
+        let (_power, command) = watch::channel(cmd);
+        let (_config, settings) = watch::channel(Arc::new(settings));
+        let (shutdown, stop) = watch::channel(false);
+        let mut vision = Vision::start(
+            capture.frames(),
+            settings.clone(),
+            stop.clone(),
+            metrics.clone(),
+        );
+        let (tx, audio) = watch::channel(Feed::default());
+        let (status, _) = watch::channel(Activity::default());
+        let mut output = super::start(
+            vision.clone(),
+            settings,
+            watch::channel(None).1,
+            watch::channel(None).1,
+            Inputs {
+                command,
+                audio,
+                capture: capture.status.subscribe(),
+                status,
+            },
+            stop,
+            metrics.clone(),
+        );
+        output
+            .wait_for(|o| {
+                o.as_ref()
+                    .is_some_and(|o| o.sequence.is_some() && o.lights[0].brightness > 0.)
+            })
+            .await
+            .unwrap();
+        let feed = Feed {
+            epoch: cmd.epoch,
+            connection: Connection::Connected,
+            features: Features {
+                level: Some(0.8),
+                sampled: Some(Instant::now()),
+                ..Default::default()
+            },
+        };
+        tx.send_replace(feed);
+        output
+            .wait_for(|o| {
+                o.as_ref()
+                    .is_some_and(|o| o.music.is_some() && o.lights[0].brightness == 0.)
+            })
+            .await
+            .unwrap();
+        while vision.current(1).is_some() {
+            assert!(vision.changed().await);
+        }
+        let before = metrics.report()["visionMs"]["count"].clone();
+        let sequence = capture.frames().peek().unwrap().sequence;
+        sleep(Duration::from_millis(250)).await;
+        let latest = capture.frames().peek().unwrap().sequence;
+        assert!(latest > sequence);
+        assert_eq!(metrics.report()["visionMs"]["count"], before);
+        tx.send_replace(Feed {
+            features: Features::default(),
+            ..feed
+        });
+        output
+            .wait_for(|o| {
+                o.as_ref().is_some_and(|o| {
+                    o.sequence.is_some_and(|n| n >= latest) && o.lights[0].brightness > 0.
+                })
+            })
+            .await
+            .unwrap();
+        shutdown.send_replace(true);
+    })
+    .await
+    .expect("Auto should resume current video");
 }

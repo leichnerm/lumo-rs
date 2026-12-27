@@ -1,9 +1,11 @@
 //! Opt-in, local Sendspin visualizer. No audio, playback control or device commands.
+mod tracks;
 use std::{
     collections::VecDeque,
     net::Ipv4Addr,
     time::{Duration, Instant},
 };
+pub(crate) use tracks::{Choice, LiveChoice};
 
 use anyhow::{Result, bail, ensure};
 use futures_util::{SinkExt, StreamExt};
@@ -55,6 +57,11 @@ pub enum Connection {
 
 #[derive(Clone, Copy, Default)]
 pub struct Features {
+    pub choice: Option<Choice>,
+    pub live: Option<LiveChoice>,
+    pub listening: bool,
+    pub analyzing: bool,
+    pub has_title: bool,
     pub level: Option<f32>,
     pub bands: Option<[f32; 32]>,
     pub beat: Option<Instant>,
@@ -215,7 +222,7 @@ async fn session(url: &str, epoch: u64, tx: &watch::Sender<Feed>) -> Result<()> 
             "client/hello",
             json!({
                 "client_id":"lumo-room-visualizer","name":"Lumo Room","version":1,
-                "supported_roles":["visualizer@v1"],"visualizer@v1_support":support,
+                "supported_roles":["visualizer@v1","metadata@v1"],"visualizer@v1_support":support,
                 "device_info":{"product_name":"Lumo","manufacturer":"Lumo"}
             }),
         ))
@@ -224,6 +231,7 @@ async fn session(url: &str, epoch: u64, tx: &watch::Sender<Feed>) -> Result<()> 
     let micros = || origin.elapsed().as_micros() as i64;
     let mut offset = None;
     let mut timeline = Timeline::default();
+    let mut tracks = tracks::Tracks::default();
     let mut active = false;
     let mut connected = false;
     let mut sync = interval(Duration::from_secs(2));
@@ -242,7 +250,7 @@ async fn session(url: &str, epoch: u64, tx: &watch::Sender<Feed>) -> Result<()> 
         let server = micros().saturating_add(offset.unwrap_or_default());
         if timeline.due(server, Instant::now()) {
             presented += 1;
-            publish(timeline.current);
+            publish(tracks.present(server, timeline.current));
         }
         let wait = timeline
             .queue
@@ -301,7 +309,11 @@ async fn session(url: &str, epoch: u64, tx: &watch::Sender<Feed>) -> Result<()> 
                             last_reply = Instant::now();
                         }
                     }
+                    Some("server/state") if connected && p["metadata"].is_object() => {
+                        tracks.metadata(&p["metadata"]);
+                    }
                     Some("stream/start") if connected && p["visualizer"].is_object() => {
+                        tracks.start();
                         active = true;
                     }
                     Some("stream/end" | "stream/clear") if connected => {
@@ -432,6 +444,7 @@ mod tests {
             metrics.clone(),
         );
         let (status, mut activity) = watch::channel(lighting::music::Activity::default());
+        let mut observed = audio.clone();
         let inputs = lighting::music::Inputs {
             command,
             audio,
@@ -451,11 +464,15 @@ mod tests {
         let mut socket = tokio_tungstenite::accept_async(listener.accept().await?.0).await?;
         let hello = socket.next().await.unwrap()?;
         assert!(hello.to_text()?.contains("visualizer@v1"));
+        assert!(hello.to_text()?.contains("metadata@v1"));
+        let metadata = effect == MusicEffect::Studio;
+        let roles = if metadata {
+            vec!["visualizer@v1", "metadata@v1"]
+        } else {
+            vec!["visualizer@v1"]
+        };
         socket
-            .send(message(
-                "server/hello",
-                json!({"active_roles":["visualizer@v1"]}),
-            ))
+            .send(message("server/hello", json!({"active_roles":roles})))
             .await?;
         let _state = socket.next().await.unwrap()?;
         let clock = socket.next().await.unwrap()?;
@@ -471,6 +488,14 @@ mod tests {
                 json!({"visualizer":{"types":["spectrum"]}}),
             ))
             .await?;
+        if metadata {
+            socket
+                .send(message(
+                    "server/state",
+                    json!({"metadata":{"timestamp":1050000,"title":"Fixture"}}),
+                ))
+                .await?;
+        }
         let mut frame = vec![19];
         frame.extend(1_100_000i64.to_be_bytes());
         frame.extend([255; 32]);
@@ -479,6 +504,11 @@ mod tests {
         activity
             .wait_for(|a| a.music_active && a.processing_active)
             .await?;
+        let features = observed
+            .wait_for(|feed| feed.features.sampled.is_some())
+            .await?
+            .features;
+        assert_eq!(features.has_title, metadata);
         lights
             .wait_for(|o| {
                 o.as_ref().is_some_and(|o| {

@@ -1,3 +1,4 @@
+import scenes from "./scenes.json" with { type: "json" };
 import type { PointLight, Room, Rgb, Strip, Vec3 } from "./model";
 
 export const effects = [
@@ -43,7 +44,7 @@ export type Layer = {
   decay: number;
   direction: number;
 };
-export type Studio = { speakers: Speaker[]; layers: Layer[] };
+export type Studio = { perTrack: "off" | "preset" | "palette" | "both"; speakers: Speaker[]; layers: Layer[] };
 
 export function layer(
   effect: Effect,
@@ -69,88 +70,49 @@ export function layer(
   };
 }
 
-type Recipe = [Rgb, Rgb, ...[Effect, Layer["target"], number?][]];
-export const recipes: Record<string, Recipe> = {
-  Electronic: [
-    [98, 46, 255],
-    [43, 245, 249],
-    ["shockwave", "all"],
-    ["bloom", "panels"],
-    ["particles", "strips"],
-    ["radialSpectrum", "matrices"],
-    ["pulse", "points"],
-  ],
-  Aurora: [
-    [18, 235, 156],
-    [122, 83, 246],
-    ["liquid", "all", 0.4],
-    ["plasma", "matrices", 0.5],
-  ],
-  Nightclub: [
-    [252, 23, 126],
-    [42, 92, 255],
-    ["directionalSweep", "all", 1.6],
-    ["lightning", "panels"],
-    ["centerPulse", "strips"],
-    ["ripple", "matrices"],
-  ],
-  Cyberpunk: [
-    [247, 36, 207],
-    [0, 245, 255],
-    ["shockwave", "all", 1.4],
-    ["bassRunner", "strips"],
-    ["equalizer", "matrices"],
-    ["propagation", "panels"],
-  ],
-  Fireplace: [
-    [252, 46, 4],
-    [255, 190, 45],
-    ["fire", "all", 0.7],
-  ],
-  "Deep Ocean": [
-    [12, 50, 175],
-    [29, 216, 207],
-    ["musicRain", "all", 0.5],
-    ["waterfall", "matrices"],
-    ["liquid", "strips", 0.45],
-  ],
-  "Live Stage": [
-    [255, 99, 19],
-    [255, 240, 182],
-    ["frequencySpace", "all"],
-    ["directionalSweep", "all"],
-    ["dualVu", "strips"],
-  ],
-  Minimal: [
-    [201, 156, 105],
-    [255, 233, 193],
-    ["liquid", "all", 0.25],
-  ],
-  Disco: [
-    [246, 39, 70],
-    [58, 246, 136],
-    ["orbit", "all"],
-    ["chase", "panels"],
-    ["galaxy", "matrices"],
-    ["spectrum", "strips"],
-  ],
-  Piano: [
-    [62, 103, 198],
-    [222, 248, 255],
-    ["frequencyMap", "all", 0.5],
-  ],
+type Recipe = {
+  name: string;
+  scheme: string;
+  colors: Layer["palette"];
+  decay: number;
+  layers: [Effect, Layer["target"], number][];
 };
+const catalog = scenes as Recipe[];
+export const recipes = Object.fromEntries(catalog.map((r) => [r.name, r]));
+export const palettes = Object.fromEntries(catalog.map((r) => [r.scheme, r.colors]));
+
 export function preset(name: string): Layer[] {
-  const [a, b, ...parts] = recipes[name];
+  const { colors, layers, decay } = recipes[name];
   return [
-    layer("background", "all", [a, b]),
-    ...parts.map(([effect, target, speed]) => ({
-      ...layer(effect, target, [a, b]),
-      speed: speed ?? 1,
-      decay: name === "Minimal" || name === "Aurora" ? 0.8 : 0.22,
-    })),
+    layer("background", "all", colors),
+    ...layers.map(([effect, target, speed]) => ({ ...layer(effect, target, colors), speed, decay })),
   ];
 }
+
+export function recolor(layers: Layer[], palette: Layer["palette"]) {
+  return layers.map((l) => ({ ...l, palette: structuredClone(palette) }));
+}
+
+export function paletteName(layers: Layer[]) {
+  return layers.length
+    ? Object.keys(palettes).find((key) => layers.every((l) => String(l.palette) === String(palettes[key])))
+    : undefined;
+}
+
+export function presetName(layers: Layer[]) {
+  return Object.keys(recipes).find((key) => {
+    const expected = preset(key);
+    return (
+      expected.length === layers.length &&
+      expected.every((item, i) =>
+        (Object.keys(item) as (keyof Layer)[]).every(
+          (k) => k === "palette" || JSON.stringify(item[k]) === JSON.stringify(layers[i][k]),
+        ),
+      )
+    );
+  });
+}
+
 export function speaker(size: Vec3, i: number): Speaker {
   return {
     name: ["Left", "Right"][i] ?? "Speaker " + (i + 1),

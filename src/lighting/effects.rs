@@ -20,6 +20,8 @@ pub(super) fn accent(
     let [w, h] = scene.rectified_size.map(|n| n as f32);
     let rect = scene.active;
     let mut best = None;
+    // Do not dim a continuously observed highlight between video frames.
+    let hold = (scene.frame_interval.as_secs_f32() * 1.25).min(0.25);
     let allowed = |[u, v]: [f32; 2]| {
         let sx = (rect.x as f32 + u * rect.width as f32) / w;
         let sy = (rect.y as f32 + v * rect.height as f32) / h;
@@ -79,7 +81,7 @@ pub(super) fn accent(
             let fade = if spot.exited {
                 (1. - age / 0.65).max(0.)
             } else {
-                (1. - age / 0.12).max(0.)
+                (1. - (age - hold).max(0.) / 0.12).max(0.)
             };
             fade * (-0.5 * ((distance / 0.78).powi(2) + vertical.powi(2))).exp()
         } else {

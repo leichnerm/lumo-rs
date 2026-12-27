@@ -3,6 +3,8 @@ use super::*;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Studio {
+    #[serde(default)]
+    pub per_track: PerTrack,
     pub speakers: Vec<Speaker>,
     pub layers: Vec<Layer>,
 }
@@ -107,3 +109,28 @@ impl Studio {
         Ok(())
     }
 }
+
+#[derive(Clone, Copy, Default, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PerTrack {
+    #[default]
+    Off,
+    Preset,
+    Palette,
+    Both,
+}
+
+use std::sync::LazyLock;
+
+#[derive(serde::Deserialize)]
+pub(crate) struct Recipe {
+    pub name: String,
+    pub scheme: String,
+    pub colors: [[u8; 3]; 2],
+    pub decay: f32,
+    pub layers: Vec<(Effect, Target, f32)>,
+}
+pub(crate) static CATALOG: LazyLock<Vec<Recipe>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../frontend/src/scenes.json"))
+        .expect("built-in music scenes")
+});

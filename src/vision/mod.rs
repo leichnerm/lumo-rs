@@ -34,6 +34,8 @@ pub struct SceneState {
     pub(crate) settings_revision: u64,
     #[serde(skip)]
     pub(crate) received: Instant,
+    #[serde(skip)]
+    pub(crate) frame_interval: Duration,
     pub(crate) rectified_size: [u32; 2],
     calibration_needs_review: bool,
     pub(crate) active: Rect,
@@ -306,6 +308,7 @@ impl Processor {
                 sequence: frame.sequence,
                 settings_revision: settings.revision,
                 received: frame.received,
+                frame_interval: elapsed,
                 rectified_size: geometry.analysis.size,
                 calibration_needs_review: needs_review,
                 active,
@@ -348,6 +351,7 @@ pub struct PreviewJpeg {
 
 #[derive(Clone)]
 pub struct Vision {
+    suspended: watch::Sender<bool>,
     frames: Frames,
     result: watch::Receiver<Option<Arc<ResultFrame>>>,
     rectified: watch::Sender<Option<Bytes>>,
@@ -366,7 +370,9 @@ impl Vision {
         let (rectified, _) = watch::channel(None);
         let (corrected, _) = watch::channel(None);
         let (corrected_jpeg, _) = watch::channel(None);
+        let (suspended, pause) = watch::channel(false);
         tokio::spawn(run(
+            pause,
             frames.clone(),
             settings,
             shutdown.clone(),
@@ -383,12 +389,25 @@ impl Vision {
             metrics,
         ));
         Self {
+            suspended,
             frames,
             result,
             rectified,
             corrected,
             corrected_jpeg,
         }
+    }
+
+    pub fn suspend(&self, paused: bool) {
+        self.suspended.send_if_modified(|old| {
+            let changed = *old != paused;
+            *old = paused;
+            changed
+        });
+    }
+
+    pub fn latest_capture(&self) -> Option<Arc<Frame>> {
+        self.frames.peek()
     }
 
     pub async fn changed(&mut self) -> bool {
@@ -441,6 +460,7 @@ fn next_deadline(
 }
 
 async fn run(
+    mut suspended: watch::Receiver<bool>,
     frames: Frames,
     mut settings: watch::Receiver<Arc<Settings>>,
     mut shutdown: watch::Receiver<bool>,
@@ -457,6 +477,33 @@ async fn run(
     loop {
         if *shutdown.borrow() {
             return;
+        }
+        if *suspended.borrow_and_update() {
+            sender.send_replace(None);
+            processor = Processor {
+                event_id: processor.event_id,
+                ..Default::default()
+            };
+            last = None;
+            deadline = None;
+            requested = None;
+            // Keep the latest capture available for a direct handoff. No warp,
+            // palette, tracking or preview work until lighting releases the hold.
+            loop {
+                tokio::select! {
+                    _ = shutdown.changed() => return,
+                    res = suspended.changed() => {
+                        if res.is_err() {return;}
+                        break;
+                    }
+                    res = changes.changed() => {
+                        if res.is_err() {return;}
+                        // Count deliberately skipped frames as consumed.
+                        frames.latest();
+                    }
+                }
+            }
+            continue;
         }
         let current = settings.borrow_and_update().clone();
         changes.borrow_and_update();
@@ -498,7 +545,10 @@ async fn run(
                 };
                 processor = returned;
                 last = Some(id);
-                if frames.is_current(id.0) && settings.borrow().revision == id.2 {
+                if !*suspended.borrow()
+                    && frames.is_current(id.0)
+                    && settings.borrow().revision == id.2
+                {
                     if let Some(output) = &result {
                         let time = output.scene.timings_ms.total;
                         let scene = &output.scene;
@@ -529,12 +579,14 @@ async fn run(
         }
         tokio::select! {
             _ = shutdown.changed() => return,
+            state = suspended.changed() => if state.is_err() {return;},
             config = settings.changed() => if config.is_err() { return; },
             update = changes.changed() => {
                 if update.is_err() { return; }
                 if let Some(at) = deadline && at > tokio::time::Instant::now() {
                     tokio::select! {
                         _ = shutdown.changed() => return,
+                        res = suspended.changed() => if res.is_err() {return;},
                         _ = tokio::time::sleep_until(at) => {},
                     }
                 }

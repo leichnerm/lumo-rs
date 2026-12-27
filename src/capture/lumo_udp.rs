@@ -243,7 +243,13 @@ impl Decoder {
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 
+// Incoming packets wake recv_from immediately. Poll cancellation less often
+// after the session goes idle, keeping the repair deadline precise during playback.
+const WAIT_FOR_FRAME: Duration = Duration::from_millis(100);
+const WAIT_FOR_PACKET: Duration = Duration::from_millis(5);
+
 pub struct Receiver {
+    streaming: bool,
     socket: UdpSocket,
     tv: IpAddr,
     decoder: Decoder,
@@ -256,8 +262,9 @@ impl Receiver {
     }
     pub fn bind(tv: Ipv4Addr, port: u16) -> io::Result<Self> {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))?;
-        socket.set_read_timeout(Some(Duration::from_millis(5)))?;
+        socket.set_read_timeout(Some(WAIT_FOR_FRAME))?;
         Ok(Self {
+            streaming: false,
             socket,
             tv: tv.into(),
             decoder: Decoder::default(),
@@ -267,6 +274,19 @@ impl Receiver {
     // One bounded receive step. Poll cancellation before each call and continue
     // on None. A larger buffer allows rejection of oversized datagrams.
     pub fn step(&mut self) -> io::Result<Option<&Frame>> {
+        let streaming = self.decoder.pending.is_some()
+            || self
+                .decoder
+                .last
+                .is_some_and(|(_, time)| time.elapsed() < SESSION_IDLE);
+        if self.streaming != streaming {
+            self.socket.set_read_timeout(Some(if streaming {
+                WAIT_FOR_PACKET
+            } else {
+                WAIT_FOR_FRAME
+            }))?;
+            self.streaming = streaming;
+        }
         let mut buf = [0; 2048];
         match self.socket.recv_from(&mut buf) {
             Ok((n, peer)) if peer.ip() == self.tv => {

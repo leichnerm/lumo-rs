@@ -11,7 +11,15 @@ export type ResponseTuning = {
   flashLimit: number;
 };
 
+export type RoomStyle = "halo" | "flow" | "echo" | "aurora" | "relief" | "stage";
 export type Lighting = {
+  spectrumLayout: "bars" | "mirror" | "radial" | "waterfall";
+  favoriteStyles: RoomStyle[];
+  favoritePalettes: string[];
+  musicPerTrack: "off" | "preset" | "palette" | "both";
+  musicLevels?: { brightness: number; dynamics: number } | null;
+  movieStyle: "classic" | "halo" | "flow" | "aurora";
+  musicColors: [Rgb, Rgb];
   algorithms: {
     baseColors: boolean;
     flashDetection: boolean;
@@ -117,7 +125,7 @@ export type Pixel = { rgb: Rgb; brightness: number };
 export type PointLight = { strip?: Strip; id: string; name: string; position: Vec3; mapping: Mapping; overrides: LightOverrides };
 export type Room = { size: Vec3; tv: { center: Vec3; diagonalInches: number }; lights: PointLight[] };
 export type VirtualOutput = {
-  music?: { bands: number[]; energy: number; bpm: number | null; beats: number[] } | null;
+  music?: { style: string | null; reason: string | null; bands: number[]; energy: number; bpm: number | null; beats: number[]; preset: string | null; palette: string | null; analyzing: boolean; hasTitle: boolean } | null;
   revision: number;
   sceneRevision: number | null;
   generation: number | null;
@@ -145,7 +153,7 @@ export type Settings = {
     mode: "video" | "music" | "auto" | "hybrid";
     server: string | null;
     automaticStandby: boolean;
-    effect: "smooth" | "pulse" | "spectrum" | "studio";
+    effect: RoomStyle | "smooth" | "pulse" | "spectrum" | "studio";
   };
   devices: OutputDevice[];
   revision: number;

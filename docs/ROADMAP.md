@@ -156,7 +156,32 @@ The shared 3D toolbar can stop TV frame requests independently of light updates.
 - [x] Add local Hue discovery, button pairing, area selection, editable bindings and removal through the UI. See the Hue UI delivery log.
 - [ ] On a physical bridge verify pinned HTTPS pairing, channel mapping with a split scene, Off, restart, interrupted connectivity and shutdown. Measure delivered frame rate and physical latency separately.
 
+### Movie and music lighting proposal
+
+See the [design and synthetic measurements](VISUALIZATIONS.md). Live includes separate movie and music profiles. Hardware tuning is pending.
+
+- [x] Preserve stillness across 5–10 FPS frames and restore Studio Dynamics. [Lighting tests](../src/lighting/mod.rs) check individual strip pixels at four fixed cadences and variable 5–7 FPS, plus the initial response of four Studio presets. Formatting, Clippy and 102 Rust tests passed with one ignored.
+- [x] Simplify Live to two primary sliders and a source-specific selector. Type checking, 15 frontend tests and the production build passed. See the Live browser checks below. Physical checks remain open.
+
+- [ ] Reproduce the low-cadence video and music stability tests in CI and tune smoothing without delaying deliberate accents.
+- [x] Add separate movie and music style choices, Halo, Flow, Echo and a short Auto gap hold. [Field tests](../src/lighting/field.rs) check saved choices and speaker travel. [Handoff tests](../src/lighting/music.rs) cover gap expiry and loss of both signals. Formatting, Clippy, 104 Rust tests (one ignored), frontend type checking, 15 frontend tests and build passed.
+- [x] Remember separate brightness and dynamics in Live and smart home controls. [Profile tests](../frontend/test/levels.test.mjs) and [control tests](../src/web/tests.rs) verify edits and persistence. Formatting, Clippy, 107 Rust tests with one ignored, frontend type checking, 17 frontend tests and build passed.
+- [x] Suspend Vision during Auto music playback and resume on current video. [Integration test](../src/lighting/music.rs) and [release comparison](PERFORMANCE.md#auto-during-music-playback) verify continued capture, paused analysis and return to movie lighting.
+- [x] Spread Halo and Flow base changes across slow frames. [Cadence tests](../src/lighting/cadence.rs) check 5, 6, 7 and 10 FPS endpoints. [Engine test](../src/lighting/mod.rs) verifies twelve even brightness steps at 5 FPS and reset after a missing frame.
+- [x] Cancel the Auto gap hold on disconnect. [Simulated clock tests](../src/lighting/music.rs) cover connected pauses, reconnect, simultaneous signal loss, standby and wake. Formatting, strict Clippy and 115 Rust tests passed with one ignored.
+- [ ] Check Matter reports on physical devices.
+- [x] Add music Aurora, Spectrum and Stage to Live. [Field tests](../src/lighting/field.rs) cover fixture mapping, continuous Stage transitions and Aurora without beats. Formatting, strict Clippy, 109 Rust tests (one ignored), frontend type checking, 17 frontend tests and build passed.
+- [x] Add per-track style and color choices to Live independently of Studio. [Track tests](../src/music/tracks.rs) cover silence, gaps, scheduled changes, repeated metadata, explicit beats and bass onsets. [Player tests](../src/lighting/studio.rs) cover the fade, manual controls and flash permission. Formatting, strict Clippy, 112 Rust tests (one ignored), frontend type checking, 17 frontend tests and build passed.
+- [x] Add movie Aurora, four Spectrum layouts, panel geometry, energy envelopes, favorites and animated previews. [Lighting](../src/lighting/mod.rs), [layout and favorites](../src/lighting/studio.rs) and [config](../src/config/tests.rs) tests passed. Formatting, strict Clippy, 119 Rust tests (one ignored), frontend type checking, 17 frontend tests and production build passed.
+- [x] Check the release build on loopback with isolated Chromium. Selected movie Aurora, switched to music Spectrum using the gallery, saved Waterfall, enabled both per-track changes, selected favorite style and palette and checked persistence after reload. No horizontal overflow at 1280, 390 or 280 px.
+- [x] Park lighting and extend idle UDP receive timeouts. [Receiver tests](../src/capture/lumo_udp/tests.rs) cover waking and reverting to idle. [Release measurements](PERFORMANCE.md#lumo-udp-standby) cover power state, processing and frame delivery.
+- [ ] Tune transitions and classification with WiiM playback and physical fixtures.
+- [ ] Verify 5–7 FPS playback, standby, source switching and physical lighting on the NixOS setup with Lumo Streamer and WiiM.
+
 ### Music Studio
+
+- [x] Separate ten presets and ten swatches, collapse advanced editing and support per-track selection. [Frontend tests](../frontend/test/studio.test.mjs) cover 100 combinations. [Track tests](../src/music/tracks.rs) cover scheduled changes, seek, silence and anonymous streams. [Scene tests](../src/lighting/scenes.rs) verify independent overrides.
+- [ ] Check swatches on phone and desktop and verify gapless track changes, metadata availability and selection thresholds on Music Assistant with WiiM.
 
 - [x] Add speaker origins, spatial beat waves, low-band fallback, estimated tempo and panel adjacency. [Engine tests](../src/lighting/studio.rs) verify travel time, suppression, persistence, tempo and panel shortcuts. [Sendspin loopback](../src/music.rs) checks bass-triggered lighting, fade and standby.
 - [x] Add Studio controls and simulation. [Frontend tests](../frontend/test/studio.test.mjs) cover recipe coverage and placement. The [smoke test](../scripts/studio-smoke.mjs) passed on all ten presets at two times with two points and 441 addressable elements. Live power stayed in standby during the local test.

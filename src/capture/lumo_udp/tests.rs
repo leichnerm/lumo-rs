@@ -91,6 +91,7 @@ fn udp_socket() {
     let mut receiver = Receiver::bind(localhost, 0).unwrap();
     let socket = UdpSocket::bind((localhost, 0)).unwrap();
     let addr = (localhost, receiver.local_port().unwrap());
+    assert!(!receiver.streaming);
     for (i, p) in WIRE.as_chunks::<1248>().0.iter().enumerate() {
         if i == 17 {
             continue;
@@ -103,4 +104,9 @@ fn udp_socket() {
             assert!(frame.is_none());
         }
     }
+    assert!(receiver.streaming);
+    receiver.decoder.last.as_mut().unwrap().1 = Instant::now() - super::SESSION_IDLE;
+    socket.send_to(&[0], addr).unwrap();
+    assert!(receiver.step().unwrap().is_none());
+    assert!(!receiver.streaming);
 }

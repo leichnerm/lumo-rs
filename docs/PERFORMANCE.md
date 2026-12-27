@@ -334,3 +334,36 @@ Rank the 54 slowest frames by the stage with the largest excess over its own run
 Across the default slowest 54, elapsed time exceeded calling-thread CPU by 124.3 ms in aggregate, including 85.6 ms during warp. The gap exceeded 1 ms on 38 frames. On frame 1454 warp took 8.809 ms with 1.007 ms of calling-thread CPU. The worst Vision frame (1467) instead accumulated 8.997 ms of gaps across stages. A separate 15 s macOS sample at 1 ms intervals confirmed the warpAffine to parallel_for_ to TBB path, including task execution and backoff. Samples were independent of the ranked frames. Other threads can do useful work while the caller waits. The clock difference cannot distinguish preemption from synchronization.
 
 With one OpenCV thread, warp led on 27 frames and the total gap exceeded 1 ms on 50. The global setting affects other OpenCV operations too. Parallel scheduling alone does not explain the spikes. Keep the current setting pending a board-specific test with Linux scheduler traces, core frequency and thermal data.
+
+## Auto during music playback
+
+2026-12-28, macOS arm64 development Mac, release build, default features. A temporary variant of [the Auto integration test](../src/lighting/music.rs) toggled only Vision suspension in the same optimized executable. No browser, preview clients, physical outputs or external server. Four virtual points, Auto with Halo music brightness set to zero to distinguish profiles, synthetic MovingObject 640 × 360 at 30 FPS, 320 × 180 analysis. The initial movie frame had to produce light. After switching to synthetic music and settling for 300 ms, each run injected 80 level samples 50 ms apart and then cleared the feed.
+
+| Run | Vision during music | Frames captured / analyzed | Capture overwrites | Process CPU | Tick samples | Tick P50 / P95 (ms) | Return to movie (s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A1 | Running | 124 / 124 | 0 | 18.48% | 268 | 0.0185 / 0.0458 | 1.161 |
+| B1 | Suspended | 124 / 0 | 0 | 4.04% | 269 | 0.0121 / 0.0428 | 1.182 |
+| B2 | Suspended | 124 / 0 | 0 | 4.83% | 268 | 0.0179 / 0.0460 | 1.176 |
+| A2 | Running | 124 / 124 | 0 | 17.40% | 268 | 0.0180 / 0.0543 | 1.159 |
+
+CPU and frame counts cover the sample injection interval. Tick timings include startup through the end of injection and measure engine work only. Return time runs from feed clear to the first nonzero current video output, including the 1.2 s hold measured from the last music sample. All four runs resumed. These short trials isolate the cost of processing unused frames. They do not predict savings at 5–7 FPS, physical latency or CPU on NixOS.
+
+## Lumo UDP standby
+
+2026-12-28 on Apple M1 Pro, macOS arm64, Darwin 27.0.0. Three release builds on the same host with the same test input. Auto with the Music Assistant endpoint set to loopback and no server running, movie Aurora, four default virtual points, no browser, previews or hardware. One local Node client changed the configuration and sampled status and performance at measurement boundaries. CPU is process time as a percentage of one core. Each no-input condition settled for 16 seconds and was measured for six seconds. One run per build, so small differences may be noise.
+
+| Receive timeout | No signal, standby disabled | No signal, standby enabled | Standby Vision / lighting samples |
+| --- | ---: | ---: | ---: |
+| Fixed 5 ms | 1.28% | 1.17% | 0 / 0 |
+| 100 ms between frames | 1.42% | 0.67% | 0 / 0 |
+| 100 ms after 250 ms idle, 5 ms while streaming | 1.24% | 0.95% | 0 / 0 |
+
+All three reported processing inactive and an unchanged output timestamp in standby. With standby still enabled, the client replayed the 240 × 136 [synthetic LUM1 fixture](../src/capture/lumo_udp/lumo.udp) with increasing sequence numbers over loopback, 41 packets per frame. Sixty frames used repeating intervals of 200, 143, 167, 155 and 190 ms. Each run returned to standby after input loss and was active again at the check 120 ms after one new frame.
+
+| Receive timeout | Sent / analyzed / first outputs | Missing outputs | Vision P50 / P95 (ms) | Lighting samples | Tick P50 / P95 (ms) | Receipt to first output P50 / P95 / max (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fixed 5 ms | 60 / 60 / 60 | 0 | 0.959 / 1.645 | 616 | 0.0153 / 0.0408 | 10.196 / 17.959 / 18.703 |
+| 100 ms between frames | 60 / 60 / 60 | 0 | 0.977 / 1.843 | 611 | 0.0146 / 0.0337 | 10.453 / 22.070 / 25.239 |
+| 100 ms after 250 ms idle | 60 / 60 / 60 | 0 | 0.932 / 1.499 | 616 | 0.0141 / 0.0370 | 10.305 / 17.174 / 25.446 |
+
+The final implementation changes the timeout only when entering or leaving idle. The socket wakes immediately on a datagram. An idle cancellation can wait up to the longer timeout plus scheduling delay. Latency ends at virtual output and excludes packet assembly, the remainder of the intentional lighting transition and physical transmission. These results do not measure Wi-Fi, NixOS or a real TV.

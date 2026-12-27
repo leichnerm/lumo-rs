@@ -1,3 +1,4 @@
+import { levelsFor, usesMusicLevels } from "./levels";
 import { PanelEditor } from "./panel-editor";
 import { AssignDevices } from "./devices";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -23,7 +24,7 @@ function newLightId() {
 
 export function RoomWorkspace({ settings, status, online, mode, section, lighting }: {
   settings: Settings; status: Status; online: boolean; mode: "Live" | "Room" | "Inspector";
-  section?: typeof diagnostics[number]["name"]; lighting: ReactNode;
+  section?: typeof diagnostics[number]["name"]; lighting: (meter: VirtualOutput["music"]) => ReactNode;
 }) {
   const editing = mode === "Room";
   const inspecting = mode === "Inspector";
@@ -316,7 +317,7 @@ export function RoomWorkspace({ settings, status, online, mode, section, lightin
         <a href="#inspector" aria-current={inspecting ? "page" : undefined}>Inspector</a>
       </nav>
       <div hidden={mode !== "Live"}>
-        {lighting}
+        {lighting(current?.music)}
       </div>
       {inspecting && section && !fullscreen && <SceneInspector section={section} settings={settings} status={status} online={online} scene={scene} />}
       {editing && <div className="room-sidebar">
@@ -460,6 +461,7 @@ function LightControls({ primary, selected, disabled, settings, change, move }: 
   primary: PointLight; selected: PointLight[]; disabled: boolean; settings: Settings;
   change: (modify: (light: PointLight) => PointLight) => void; move: (target: Vec3) => void;
 }) {
+  const music = usesMusicLevels(settings.input.mode, useLumo(state => state.status?.musicActive));
   const mapping = selected.every((light) => light.mapping.kind === primary.mapping.kind) ? primary.mapping.kind : "";
   const overrides = primary.overrides;
   const shared = <K extends keyof LightOverrides>(key: K) => selected.every((light) =>
@@ -579,7 +581,7 @@ function LightControls({ primary, selected, disabled, settings, change, move }: 
       </select></label>
       {([
         ["gain", "Intensity gain", 0, 2, 1],
-        ["dynamics", "Dynamics", 0, 1, settings.lighting.dynamics],
+        ["dynamics", "Dynamics", 0, 1, levelsFor(settings.lighting, music).dynamics],
         ["saturation", "Saturation", 0, 2, settings.lighting.saturation],
         ["floor", "Brightness floor", 0, 1, settings.lighting.floor],
         ["ambient", "Ambient blend", 0, 1, undefined],

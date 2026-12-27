@@ -89,7 +89,7 @@ function App() {
             page === "Devices" ? <Devices settings={settings} online={connection === "online"} /> :
             page !== "Camera" ? <RoomWorkspace settings={settings} status={status} online={connection === "online"}
               mode={page} section={inspectorSection(hash)}
-              lighting={<LightingForm settings={settings} online={connection === "online"} active={page === "Live"} />} /> :
+              lighting={meter => <LightingForm meter={meter} settings={settings} online={connection === "online"} active={page === "Live"} />} /> :
             <>
               {isNetwork(settings.source) ? <div className="vision-previews">
                 <Preview stage="raw" status={status} />
@@ -306,7 +306,10 @@ function SourceForm({ settings, online, onSaved }: { settings: Settings; online:
         <p>Legacy Sendspin uses an unencrypted connection on port 8927. Use only on a trusted LAN. After applying, group Lumo Room with your Sendspin player in Music Assistant.</p>
         <label>Music effect
           <select value={input.effect} onChange={event => setInput({ ...input, effect: event.target.value as Settings["input"]["effect"] })}>
-            <option value="smooth">Smooth</option><option value="pulse">Pulse</option><option value="spectrum">Spectrum</option><option value="studio" disabled={!settings.studio.layers.length}>Music Studio</option>
+            <option value="halo">Halo</option><option value="flow">Flow</option><option value="echo">Echo</option><option value="aurora">Aurora · light curtains</option>
+            <option value="relief">Spectrum · frequency bands</option>
+            <option value="stage">Stage · room sweeps</option>
+            <option value="smooth">Smooth</option><option value="pulse">Pulse</option><option value="spectrum">Spectrum Classic</option><option value="studio" disabled={!settings.studio.layers.length}>Music Studio</option>
           </select>
         </label>
         {input.effect === "pulse" && <p>Uses Flashes for rapid brightness changes. Avoid if sensitive to flashing lights.</p>}

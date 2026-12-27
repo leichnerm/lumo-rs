@@ -9,15 +9,37 @@ pub(super) struct Meter {
     energy: f32,
     bpm: Option<u16>,
     beats: Vec<f32>,
+    preset: Option<&'static str>,
+    palette: Option<&'static str>,
+    analyzing: bool,
+    style: Option<MusicEffect>,
+    reason: Option<&'static str>,
+    #[serde(rename = "hasTitle")]
+    has_title: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Default)]
+struct Look {
+    effect: MusicEffect,
+    colors: [Rgb; 2],
 }
 
 #[derive(Default)]
 pub(super) struct Player {
     meter: Meter,
+    choice: Option<crate::music::Choice>,
+    automatic: Vec<Layer>,
     time: f32,
     bass: f32,
     orbit: f32,
     flow: f32,
+    motion: field::Motion,
+    look: Look,
+    track: Option<u64>,
+    previous_style: Option<MusicEffect>,
+    previous_palette: Option<&'static str>,
+    outgoing: Option<Look>,
+    fade: f32,
     peak_hold: [f32; 32],
     baseline: f32,
     last_sample: Option<Instant>,
@@ -25,6 +47,7 @@ pub(super) struct Player {
     history: VecDeque<(Instant, [f32; 32])>,
     peaks: [f32; 32],
     topology: HashMap<String, Vec<usize>>,
+    surfaces: HashMap<String, Vec<(f32, Option<f32>)>>,
     revision: Option<u64>,
 }
 
@@ -41,18 +64,130 @@ fn ramp(x: f32) -> f32 {
     0.5 + 0.5 * (TAU * x).sin()
 }
 
+// Keep the classifier's choice when allowed. Rotate within a restricted set
+// when the suggestion is unavailable or repeats the previous track.
+fn favorite<T: Copy + PartialEq>(
+    suggestion: T,
+    previous: Option<T>,
+    allowed: impl Iterator<Item = T> + Clone,
+    sequence: u64,
+) -> T {
+    if Some(suggestion) != previous && allowed.clone().any(|v| v == suggestion) {
+        return suggestion;
+    }
+    let choices = allowed.clone().filter(|v| Some(*v) != previous);
+    let count = choices.clone().count();
+    let mut choices = choices;
+    let mut allowed = allowed;
+    choices
+        .nth(sequence as usize % count.max(1))
+        .or_else(|| allowed.next())
+        .unwrap_or(suggestion)
+}
+
 impl Player {
     pub fn advance(&mut self, now: Instant, dt: f32, audio: Features, settings: &Settings) {
+        let mode = settings.studio.per_track;
+        let choice = audio.choice.filter(|_| {
+            mode != PerTrack::Off && settings.input.effect == crate::config::MusicEffect::Studio
+        });
+        if self.choice != choice || self.revision != Some(settings.revision) {
+            self.choice = choice;
+            self.automatic = choice
+                .map(|c| super::scenes::resolve(&settings.studio, c))
+                .unwrap_or_default();
+        }
         if self.revision != Some(settings.revision) {
             self.topology.clear();
+            self.surfaces.clear();
             for light in &settings.room.lights {
                 if let Some(p) = light.strip.as_ref().and_then(|s| s.panels.as_ref()) {
                     self.topology.insert(light.id.clone(), p.hops());
+                    self.surfaces.insert(light.id.clone(), panel_surface(p));
                 }
             }
             self.revision = Some(settings.revision);
         }
         let m = &mut self.meter;
+        if let Some(live) = audio.live
+            && self.track != Some(live.sequence)
+        {
+            self.track = Some(live.sequence);
+            self.previous_style = m.style;
+            self.previous_palette = m.palette;
+        }
+        m.preset = choice
+            .filter(|_| mode != PerTrack::Palette)
+            .map(|c| c.preset);
+        m.palette = choice
+            .filter(|_| mode != PerTrack::Preset)
+            .map(|c| c.palette);
+        m.analyzing = audio.analyzing;
+        m.has_title = audio.has_title;
+        let mode = settings.lighting.music_per_track;
+        let mut effect = settings.input.effect;
+        let mut colors = settings.lighting.music_colors;
+        m.style = None;
+        m.reason = None;
+        let room = effect.is_room();
+        if room && mode != PerTrack::Off {
+            m.analyzing = audio.listening;
+            if let Some(live) = audio.live {
+                m.reason = Some(live.reason);
+                if mode != PerTrack::Palette {
+                    effect = if live.style == MusicEffect::Echo && !settings.lighting.flashes {
+                        MusicEffect::Flow
+                    } else {
+                        live.style
+                    };
+                    effect = favorite(
+                        effect,
+                        self.previous_style,
+                        settings
+                            .lighting
+                            .favorite_styles
+                            .iter()
+                            .copied()
+                            .filter(|e| *e != MusicEffect::Echo || settings.lighting.flashes),
+                        live.sequence,
+                    );
+                    if !settings.lighting.flashes
+                        && settings.lighting.favorite_styles == [MusicEffect::Echo]
+                    {
+                        effect = MusicEffect::Flow;
+                    }
+                    m.style = Some(effect);
+                }
+                if mode != PerTrack::Preset {
+                    let palette = favorite(
+                        live.palette,
+                        self.previous_palette,
+                        CATALOG
+                            .iter()
+                            .filter(|r| settings.lighting.favorite_palettes.contains(&r.scheme))
+                            .map(|r| r.scheme.as_str()),
+                        live.sequence,
+                    );
+                    colors = super::scenes::colors(palette).unwrap_or(colors);
+                    m.palette = Some(palette);
+                }
+            }
+        }
+        let next = Look {
+            effect,
+            colors: colors.map(|rgb| oklab(rgb.map(|v| srgb_to_linear(v as f32 / 255.)))),
+        };
+        if next != self.look {
+            self.outgoing =
+                (room && mode != PerTrack::Off && self.look.effect.is_room()).then_some(self.look);
+            self.look = next;
+            self.fade = 0.;
+        } else if self.outgoing.is_some() {
+            self.fade = (self.fade + dt / 2.).min(1.);
+            if self.fade >= 1. {
+                self.outgoing = None;
+            }
+        }
         self.time += dt;
         for age in &mut m.beats {
             *age += dt
@@ -116,6 +251,13 @@ impl Player {
         }
         self.orbit += dt * m.bpm.unwrap_or(100) as f32 / 480.;
         self.flow += dt * (0.2 + m.energy);
+        self.motion.advance(
+            dt,
+            m.energy,
+            &m.bands,
+            m.bpm,
+            settings.lighting.dynamics as f32,
+        );
         if self
             .history
             .front()
@@ -124,6 +266,98 @@ impl Player {
             self.history.push_front((now, m.bands));
             self.history.truncate(96);
         }
+    }
+
+    fn spectrum(
+        &self,
+        layout: crate::config::SpectrumLayout,
+        u: f32,
+        v: Option<f32>,
+    ) -> (f32, f32) {
+        use crate::config::SpectrumLayout::*;
+        let relief = |x, y| self.motion.relief(x, y, &self.peaks);
+        match layout {
+            Bars => relief(u, v),
+            Mirror => relief((2. * u - 1.).abs(), v),
+            Radial => {
+                let x = 2. * u - 1.;
+                if let Some(y) = v {
+                    let y = 2. * y - 1.;
+                    let angle = y.atan2(x) / TAU + 0.5;
+                    relief(angle, Some(x.hypot(y) * std::f32::consts::FRAC_1_SQRT_2))
+                } else {
+                    let distance = x.abs();
+                    relief(distance, Some(distance))
+                }
+            }
+            Waterfall => {
+                // On a line the strip length is time. A surface keeps its frequency axis.
+                let row = v.unwrap_or(u) * 40.;
+                let value = |i| {
+                    self.history.get(i).map_or(0., |(_, bins)| {
+                        if v.is_some() {
+                            bins[band(u)]
+                        } else {
+                            bins.iter().sum::<f32>() / 32.
+                        }
+                    })
+                };
+                let i = row as usize;
+                let height = value(i) * (1. - row.fract()) + value(i + 1) * row.fract();
+                (height, 0.42 * height)
+            }
+        }
+    }
+
+    pub(super) fn room_target(
+        &self,
+        settings: &Settings,
+        group: &PointLight,
+        point: &PointLight,
+        index: usize,
+    ) -> (Rgb, f32) {
+        let sample = |look: Look| {
+            let relief = if look.effect == MusicEffect::Relief {
+                let c = Coordinates::new(settings, group, point, index, None);
+                let surface = match c.kind {
+                    Target::Matrices => Some((c.u, Some(c.v))),
+                    Target::Strips => Some((c.u, None)),
+                    Target::Panels => self
+                        .surfaces
+                        .get(&group.id)
+                        .and_then(|points| points.get(index))
+                        .copied()
+                        .or(Some((c.u, None))),
+                    _ => None,
+                };
+                surface.map(|(u, v)| self.spectrum(settings.lighting.spectrum_layout, u, v))
+            } else {
+                None
+            };
+            field::music(
+                settings,
+                point,
+                look.effect,
+                look.colors,
+                &self.motion,
+                &self.meter.beats,
+                relief,
+            )
+        };
+        let (color, level) = sample(self.look);
+        let Some(old) = self.outgoing else {
+            return (color, level);
+        };
+        let (from, base) = sample(old);
+        let t = self.fade * self.fade * (3. - 2. * self.fade);
+        (
+            std::array::from_fn(|i| from[i] + (color[i] - from[i]) * t),
+            base + (level - base) * t,
+        )
+    }
+
+    pub(super) fn effect(&self) -> MusicEffect {
+        self.look.effect
     }
 
     pub fn meter(&self) -> Option<Meter> {
@@ -140,7 +374,12 @@ impl Player {
         let coord = Coordinates::new(settings, group, point, index, self.topology.get(&group.id));
         let mut rgb = [0f32; 3];
         let flashes = settings.lighting.flashes && point.overrides.flashes.unwrap_or(true);
-        for layer in &settings.studio.layers {
+        let layers = if self.choice.is_some() {
+            &self.automatic
+        } else {
+            &settings.studio.layers
+        };
+        for layer in layers {
             if !layer.enabled || !coord.matches(layer, &group.id) {
                 continue;
             }
@@ -323,6 +562,34 @@ impl Player {
     }
 }
 
+// Keep tile order for addressing but sample in the physical plane of the assembly.
+fn panel_surface(p: &crate::config::panels::Panels) -> Vec<(f32, Option<f32>)> {
+    let bounds = |axis: fn(&crate::config::panels::Tile) -> f64| {
+        p.tiles
+            .iter()
+            .map(axis)
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                (lo.min(v), hi.max(v))
+            })
+    };
+    let (left, right) = bounds(|t| t.x);
+    let (bottom, top) = bounds(|t| t.y);
+    p.tiles
+        .iter()
+        .map(|tile| {
+            let x = ((tile.x - left + 0.5) / (right - left + 1.)) as f32;
+            let y = ((tile.y - bottom + 0.5) / (top - bottom + 1.)) as f32;
+            if right - left < 1e-6 {
+                (y, None)
+            } else if top - bottom < 1e-6 {
+                (x, None)
+            } else {
+                (x, Some(y))
+            }
+        })
+        .collect()
+}
+
 struct Coordinates {
     world: [f32; 3],
     normal: [f32; 3],
@@ -498,8 +765,11 @@ mod tests {
         let mut layers = json!(s.studio.layers);
         layers[0]["speed"] = json!(0);
         assert!(s.apply(json!({"studio":{"layers":layers}})).is_err());
+        assert_eq!(s.studio.per_track, PerTrack::Off);
+        let s = s.apply(json!({"studio":{"perTrack":"both"}})).unwrap();
         let saved = serde_json::to_string(&s).unwrap();
         let restored: Settings = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored.studio.per_track, PerTrack::Both);
         assert_eq!(restored.studio.layers[0].effect, Effect::Shockwave);
         assert_eq!(restored.studio.speakers[0].name, "Left");
         let sample = preview(&restored, 1.);
@@ -523,5 +793,153 @@ mod tests {
         };
         assert!(panels.valid(5));
         assert_eq!(panels.hops(), [0, 1, 2, 1, 2]);
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    #[test]
+    fn favorites_rotate_once_and_do_not_override_manual_settings() {
+        let mut settings = Settings::default();
+        settings.input.effect = MusicEffect::Halo;
+        settings.lighting.music_per_track = PerTrack::Both;
+        settings.lighting.favorite_styles = vec![MusicEffect::Aurora, MusicEffect::Flow];
+        settings.lighting.favorite_palettes = vec!["Glacier".into(), "Ocean".into()];
+        let now = Instant::now();
+        let mut player = Player::default();
+        let mut sample = |sequence, settings: &Settings| {
+            player.advance(
+                now,
+                0.05,
+                Features {
+                    live: Some(crate::music::LiveChoice {
+                        style: MusicEffect::Stage,
+                        palette: "Ember",
+                        reason: "Fixture",
+                        sequence,
+                    }),
+                    ..Default::default()
+                },
+                settings,
+            );
+            (player.effect(), player.meter.palette)
+        };
+        let first = sample(0, &settings);
+        assert!(settings.lighting.favorite_styles.contains(&first.0));
+        assert!(
+            settings
+                .lighting
+                .favorite_palettes
+                .iter()
+                .any(|name| name == first.1.unwrap())
+        );
+        assert_eq!(first, sample(0, &settings));
+        let second = sample(1, &settings);
+        assert_ne!(first.0, second.0);
+        assert_ne!(first.1, second.1);
+        settings.lighting.favorite_styles = vec![MusicEffect::Echo];
+        settings.lighting.flashes = false;
+        assert_eq!(sample(2, &settings).0, MusicEffect::Flow);
+        settings.lighting.music_per_track = PerTrack::Off;
+        assert_eq!(sample(2, &settings), (MusicEffect::Halo, None));
+    }
+
+    #[test]
+    fn layouts_follow_tile_geometry_and_spectrum_history() {
+        use crate::config::{
+            SpectrumLayout::*,
+            panels::{Panels, Tile},
+        };
+        let mut panels = Panels {
+            tilt: 0.,
+            tiles: [(1., 1.), (0., 0.), (1., 0.), (0., 1.)]
+                .map(|(x, y)| Tile {
+                    x,
+                    y,
+                    angle: 0.,
+                    sides: 4,
+                })
+                .to_vec(),
+        };
+        let mut original = panel_surface(&panels);
+        assert_eq!(original[0], (0.75, Some(0.75)));
+        panels.tiles.reverse();
+        original.reverse();
+        assert_eq!(panel_surface(&panels), original);
+        let mut player = Player::default();
+        let now = Instant::now();
+        let mut bands = [0.; 32];
+        bands[..16].fill(0.85);
+        for i in 0..50 {
+            player.advance(
+                now + Duration::from_millis(i * 50),
+                0.05,
+                Features {
+                    bands: Some(bands),
+                    ..Default::default()
+                },
+                &Settings::default(),
+            );
+        }
+        let sample = |layout, u, v| player.spectrum(layout, u, Some(v));
+        assert_ne!(sample(Bars, 0.25, 0.25), sample(Bars, 0.75, 0.25));
+        assert_eq!(sample(Mirror, 0.25, 0.25), sample(Mirror, 0.75, 0.25));
+        assert_ne!(sample(Radial, 0.5, 0.25), sample(Radial, 0.5, 0.75));
+        assert!(sample(Waterfall, 0.25, 0.5).1 > 0.3);
+        player.advance(
+            now + Duration::from_millis(2500),
+            0.05,
+            Features::default(),
+            &Settings::default(),
+        );
+        assert_eq!(player.spectrum(Waterfall, 0.25, Some(0.)).1, 0.);
+        assert!(player.spectrum(Waterfall, 0.25, Some(0.5)).1 > 0.3);
+        assert!(player.spectrum(Waterfall, 0.5, None).1 > 0.);
+    }
+
+    #[test]
+    fn automatic_look_crossfades_and_preserves_manual_choices() {
+        let mut settings = Settings::default();
+        settings.input.effect = MusicEffect::Halo;
+        settings.lighting.flashes = true;
+        let now = Instant::now();
+        let mut player = Player::default();
+        let mut audio = Features {
+            sampled: Some(now),
+            level: Some(0.5),
+            ..Default::default()
+        };
+        player.advance(now, 0.05, audio, &settings);
+        let manual = player.look;
+        audio.live = Some(crate::music::LiveChoice {
+            sequence: 0,
+            style: MusicEffect::Echo,
+            palette: "Ember",
+            reason: "Steady bass",
+        });
+        settings.lighting.music_per_track = PerTrack::Both;
+        player.advance(now, 0.05, audio, &settings);
+        assert!(player.outgoing == Some(manual));
+        assert_eq!(player.fade, 0.);
+        assert_eq!(player.look.effect, MusicEffect::Echo);
+        assert_ne!(player.look.colors, manual.colors);
+        for _ in 0..41 {
+            player.advance(now, 0.05, audio, &settings);
+        }
+        assert!(player.outgoing.is_none());
+        settings.lighting.music_per_track = PerTrack::Palette;
+        player.advance(now, 0.05, audio, &settings);
+        assert_eq!(player.look.effect, manual.effect);
+        assert_ne!(player.look.colors, manual.colors);
+        settings.lighting.music_per_track = PerTrack::Preset;
+        settings.lighting.flashes = false;
+        player.advance(now, 0.05, audio, &settings);
+        assert_eq!(player.look.effect, MusicEffect::Flow);
+        assert_eq!(player.look.colors, manual.colors);
+        settings.lighting.music_per_track = PerTrack::Off;
+        player.advance(now, 0.05, audio, &settings);
+        assert!(player.look == manual && player.outgoing.is_none());
     }
 }

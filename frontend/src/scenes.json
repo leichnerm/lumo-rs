@@ -1,0 +1,12 @@
+[
+  {"name":"Electronic","scheme":"Glacier","colors":[[98,46,255],[43,245,249]],"decay":0.22,"layers":[["shockwave","all",1],["bloom","panels",1],["particles","strips",1],["radialSpectrum","matrices",1],["pulse","points",1]]},
+  {"name":"Aurora","scheme":"Lagoon","colors":[[18,235,156],[122,83,246]],"decay":0.8,"layers":[["liquid","all",0.4],["plasma","matrices",0.5]]},
+  {"name":"Nightclub","scheme":"Neon","colors":[[252,23,126],[42,92,255]],"decay":0.22,"layers":[["directionalSweep","all",1.6],["lightning","panels",1],["centerPulse","strips",1],["ripple","matrices",1]]},
+  {"name":"Cyberpunk","scheme":"Prism","colors":[[247,36,207],[0,245,255]],"decay":0.22,"layers":[["shockwave","all",1.4],["bassRunner","strips",1],["equalizer","matrices",1],["propagation","panels",1]]},
+  {"name":"Fireplace","scheme":"Ember","colors":[[252,46,4],[255,190,45]],"decay":0.22,"layers":[["fire","all",0.7]]},
+  {"name":"Deep Ocean","scheme":"Ocean","colors":[[12,50,175],[29,216,207]],"decay":0.22,"layers":[["musicRain","all",0.5],["waterfall","matrices",1],["liquid","strips",0.45]]},
+  {"name":"Live Stage","scheme":"Sunset","colors":[[255,99,19],[255,240,182]],"decay":0.22,"layers":[["frequencySpace","all",1],["directionalSweep","all",1],["dualVu","strips",1]]},
+  {"name":"Minimal","scheme":"Candle","colors":[[201,156,105],[255,233,193]],"decay":0.8,"layers":[["liquid","all",0.25]]},
+  {"name":"Disco","scheme":"Candy","colors":[[246,39,70],[58,246,136]],"decay":0.22,"layers":[["orbit","all",1],["chase","panels",1],["galaxy","matrices",1],["spectrum","strips",1]]},
+  {"name":"Piano","scheme":"Frost","colors":[[62,103,198],[222,248,255]],"decay":0.22,"layers":[["frequencyMap","all",0.5]]}
+]

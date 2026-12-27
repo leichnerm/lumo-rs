@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { recipes, preset, effects, demoRoom, speaker, clampPosition } from "../src/studio.ts";
+import {
+  palettes,
+  recolor,
+  presetName,
+  paletteName,
+  recipes,
+  preset,
+  effects,
+  demoRoom,
+  speaker,
+  clampPosition,
+} from "../src/studio.ts";
 
 test("the preset library covers every effect and edits stay local", () => {
   const all = Object.keys(recipes).flatMap(preset);
@@ -23,4 +34,18 @@ test("speaker placement respects room bounds and demo contains each fixture type
     441,
   );
   assert.equal(room.lights.filter((l) => !l.strip).length, 2);
+});
+
+test("every preset and color scheme can be selected independently", () => {
+  for (const key of Object.keys(recipes)) {
+    const original = preset(key);
+    for (const [scheme, colors] of Object.entries(palettes)) {
+      const result = recolor(original, colors);
+      assert.equal(presetName(result), key);
+      assert.equal(paletteName(result), scheme);
+      result[0].intensity = 0;
+      assert.equal(presetName(result), undefined);
+      assert.ok(original[0].intensity > 0);
+    }
+  }
 });

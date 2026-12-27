@@ -62,10 +62,12 @@ impl Temporal {
             pulse_active: false,
             still_since: None,
         };
+        // Processor resets history on discontinuities. Ordinary 5 Hz frames
+        // must keep the same reference even when separated by 200 ms.
         // A fixed reference catches gradual drift that adjacent frames can hide.
         // Bound both the mean noise and the largest local change.
         let stable = self.anchor.as_ref().is_some_and(|(_, reference)| {
-            if elapsed > Duration::from_millis(150) || reference.len() != colors.len() {
+            if reference.len() != colors.len() {
                 return false;
             }
             let mut total = 0.;

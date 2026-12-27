@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { acceptSettings, api, type Rgb, type Settings, type Status, type VirtualOutput } from "./model";
 import { useLightOutput } from "./room-preview";
 import { RoomViewport } from "./room-viewport";
@@ -9,6 +9,10 @@ import {
   effects,
   layer,
   preset,
+  presetName,
+  paletteName,
+  palettes,
+  recolor,
   recipes,
   speaker,
   type Layer,
@@ -23,6 +27,7 @@ const initial = (settings: Settings): Studio =>
   settings.studio.layers.length
     ? settings.studio
     : {
+        perTrack: settings.studio.perTrack,
         speakers: settings.studio.speakers.length
           ? settings.studio.speakers
           : [0, 1].map((i) => speaker(settings.room.size, i)),
@@ -48,7 +53,14 @@ export function MusicStudio({ settings, status, online }: { settings: Settings; 
   const current = live ? output : simulation;
   const speakers = showcase ? demoSpeakers : draft.speakers;
   const active = speakers[selected];
-  const wave = (live ? settings.studio : draft).layers.find((l) => l.enabled && l.effect === "shockwave");
+  const basePreset = useMemo(() => presetName(draft.layers), [draft.layers]);
+  const scheme = useMemo(() => paletteName(draft.layers), [draft.layers]);
+  const activePreset = live ? current?.music?.preset : null;
+  const activeLayers = useMemo(
+    () => (activePreset ? preset(activePreset) : (live ? settings.studio : draft).layers),
+    [activePreset, live, settings.studio, draft],
+  );
+  const wave = activeLayers.find((l) => l.enabled && l.effect === "shockwave");
   const dirty = JSON.stringify(draft) !== JSON.stringify(settings.studio) || settings.input.effect !== "studio";
   const conflict = revision !== settings.revision;
   const meter = current?.music;
@@ -95,16 +107,17 @@ export function MusicStudio({ settings, status, online }: { settings: Settings; 
   function layers(next: Layer[]) {
     setDraft({ ...draft, layers: next });
   }
-  async function save() {
+  async function save(speakersOnly = false) {
     setSaving(true);
     setError("");
     try {
       const next = await api<Settings>("config", "PATCH", {
         expectedRevision: revision,
-        changes: { studio: draft, input: { effect: "studio" } },
+        changes: speakersOnly ? { studio: { speakers: draft.speakers } } : { studio: draft, input: { effect: "studio" } },
       });
       acceptSettings(next);
       setRevision(next.revision);
+      if (speakersOnly) return;
       setDraft(next.studio);
       setMode("Live");
       select(0);
@@ -197,7 +210,7 @@ export function MusicStudio({ settings, status, online }: { settings: Settings; 
             <button
               className="studio-save"
               disabled={saving || !online || conflict || !dirty || !draft.layers.length}
-              onClick={save}
+              onClick={() => save()}
             >
               {saving ? "Saving…" : "Apply scene"}
             </button>
@@ -213,18 +226,74 @@ export function MusicStudio({ settings, status, online }: { settings: Settings; 
               {error}
             </p>
           )}
-          <div className="room-inline">
-            <label>
-              Replace layers
-              <select value="" onChange={(e) => layers(preset(e.target.value))}>
+          <label>
+            Change on each track
+            <select
+              value={draft.perTrack}
+              onChange={(e) => setDraft({ ...draft, perTrack: e.target.value as Studio["perTrack"] })}
+            >
+              <option value="off">Off · keep my scene</option>
+              <option value="preset">Preset only</option>
+              <option value="palette">Colors only</option>
+              <option value="both">Preset and colors</option>
+            </select>
+          </label>
+          {draft.perTrack !== "off" && (
+            <small>
+              Starts with your scene. After 3 seconds of sound, loudness, bass and treble guide the choice for the
+              track.
+            </small>
+          )}
+          {live && settings.input.effect === "studio" && settings.studio.perTrack !== "off" && meter && (
+            <div className="studio-now">
+              <strong>
+                {[
+                  meter.preset ?? presetName(settings.studio.layers) ?? "Custom",
+                  meter.palette ?? paletteName(settings.studio.layers) ?? "Custom colors",
+                ].join(" · ")}
+              </strong>
+              {meter.analyzing && <small>Listening…</small>}
+              {!meter.hasTitle && <small>No track title. Changes follow stream starts.</small>}
+            </div>
+          )}
+          <label>
+            {draft.perTrack === "both" || draft.perTrack === "preset" ? "Starting preset" : "Preset"}
+            <select
+              value={basePreset ?? ""}
+              onChange={(e) => {
+                const next = preset(e.target.value);
+                layers(draft.layers.length ? recolor(next, draft.layers[0].palette) : next);
+              }}
+            >
+              {!basePreset && (
                 <option value="" disabled>
-                  Choose preset…
+                  Custom layers
                 </option>
-                {Object.keys(recipes).map((k) => (
-                  <option key={k}>{k}</option>
-                ))}
-              </select>
-            </label>
+              )}
+              {Object.keys(recipes).map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+          </label>
+          <div className="room-heading">
+            <span>{draft.perTrack === "both" || draft.perTrack === "palette" ? "Starting colors" : "Colors"}</span>
+            {!scheme && <small>Custom</small>}
+          </div>
+          <div className="studio-colors" role="group" aria-label="Color scheme">
+            {Object.entries(palettes).map(([key, colors]) => (
+              <button
+                key={key}
+                aria-pressed={scheme === key}
+                disabled={!draft.layers.length}
+                onClick={() => layers(recolor(draft.layers, colors))}
+              >
+                <span style={{ background: "linear-gradient(100deg," + colors.map(hex).join(",") + ")" }} />
+                {key}
+              </button>
+            ))}
+          </div>
+          <div className="room-heading">
+            <small>Test previews your starting scene.</small>
             <button
               onClick={() => {
                 setDraft(initial(settings));
@@ -239,8 +308,12 @@ export function MusicStudio({ settings, status, online }: { settings: Settings; 
           <small>Some effects change rapidly. Disable Flashes to suppress beat waves and pulses.</small>
         </section>
         <section className="surface room-panel">
-          <div className="room-heading">
-            <h2>Speakers</h2>
+          <details>
+            <summary>Speakers · {speakers.length}</summary>
+            {!showcase && <button
+              disabled={saving || !online || conflict || JSON.stringify(speakers) === JSON.stringify(settings.studio.speakers)}
+              onClick={() => save(true)}
+            >Save speakers only</button>}
             <button
               disabled={speakers.length >= 8}
               onClick={() => {
@@ -251,89 +324,89 @@ export function MusicStudio({ settings, status, online }: { settings: Settings; 
             >
               Add speaker
             </button>
-          </div>
-          {live ? (
-            <button onClick={() => setMode("Test")}>Edit speaker positions</button>
-          ) : active ? (
-            <>
-              <select aria-label="Speaker" value={selected} onChange={(e) => select(Number(e.target.value))}>
-                {speakers.map((s, i) => (
-                  <option value={i} key={i}>
-                    {i + 1} · {s.name}
-                  </option>
-                ))}
-              </select>
-              <div className="room-inline">
-                <input
-                  type="text"
-                  aria-label="Speaker name"
-                  maxLength={32}
-                  value={active.name}
-                  onChange={(e) => update({ name: e.target.value })}
-                />
-                <button
-                  onClick={() => {
-                    editSpeakers(speakers.filter((_, i) => i !== selected));
-                    select(0);
-                  }}
-                >
-                  Remove
-                </button>
-              </div>
-              <div className="studio-xyz">
-                {active.position.map((n, i) => (
-                  <label key={i}>
-                    {"XYZ"[i]} · m
-                    <input
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      max={room.size[i]}
-                      value={n}
-                      onChange={(e) => {
-                        const p = structuredClone(active.position);
-                        p[i] = Number(e.target.value);
-                        update({ position: clampPosition(p, room.size) });
-                      }}
-                    />
-                  </label>
-                ))}
-              </div>
-              <small>
-                Drag the XYZ handles or enter metres from the front left floor corner. Shockwave starts at every
-                speaker.
-              </small>
-            </>
-          ) : (
-            <p>Shockwave starts at the TV until you add a speaker.</p>
-          )}
+            {live ? (
+              <button onClick={() => setMode("Test")}>Edit speaker positions</button>
+            ) : active ? (
+              <>
+                <select aria-label="Speaker" value={selected} onChange={(e) => select(Number(e.target.value))}>
+                  {speakers.map((s, i) => (
+                    <option value={i} key={i}>
+                      {i + 1} · {s.name}
+                    </option>
+                  ))}
+                </select>
+                <div className="room-inline">
+                  <input
+                    type="text"
+                    aria-label="Speaker name"
+                    maxLength={32}
+                    value={active.name}
+                    onChange={(e) => update({ name: e.target.value })}
+                  />
+                  <button
+                    onClick={() => {
+                      editSpeakers(speakers.filter((_, i) => i !== selected));
+                      select(0);
+                    }}
+                  >
+                    Remove
+                  </button>
+                </div>
+                <div className="studio-xyz">
+                  {active.position.map((n, i) => (
+                    <label key={i}>
+                      {"XYZ"[i]} · m
+                      <input
+                        type="number"
+                        step="0.01"
+                        min={0}
+                        max={room.size[i]}
+                        value={n}
+                        onChange={(e) => {
+                          const p = structuredClone(active.position);
+                          p[i] = Number(e.target.value);
+                          update({ position: clampPosition(p, room.size) });
+                        }}
+                      />
+                    </label>
+                  ))}
+                </div>
+                <small>
+                  Drag the XYZ handles or enter metres from the front left floor corner. Shockwave starts at every
+                  speaker.
+                </small>
+              </>
+            ) : (
+              <p>Shockwave starts at the TV until you add a speaker.</p>
+            )}
+          </details>
         </section>
         <section className="surface room-panel">
-          <div className="room-heading">
-            <h2>Layers · {draft.layers.length}</h2>
+          <details>
+            <summary>Advanced · {draft.layers.length} layers</summary>
             <button disabled={draft.layers.length >= 16} onClick={() => layers([...draft.layers, layer("shockwave")])}>
               Add layer
             </button>
-          </div>
-          {draft.layers.map((item, i, all) => (
-            <LayerEditor
-              key={i}
-              item={item}
-              lights={settings.room.lights}
-              change={(patch) => layers(all.map((l, j) => (i === j ? { ...l, ...patch } : l)))}
-              remove={() => layers(all.filter((_, j) => i !== j))}
-              up={
-                i
-                  ? () => {
-                      const next = all.slice();
-                      next.splice(i, 1);
-                      next.splice(i - 1, 0, item);
-                      layers(next);
-                    }
-                  : undefined
-              }
-            />
-          ))}
+            {draft.layers.map((item, i, all) => (
+              <LayerEditor
+                key={i}
+                item={item}
+                lights={settings.room.lights}
+                change={(patch) => layers(all.map((l, j) => (i === j ? { ...l, ...patch } : l)))}
+                remove={() => layers(all.filter((_, j) => i !== j))}
+                up={
+                  i
+                    ? () => {
+                        const next = all.slice();
+                        next.splice(i, 1);
+                        next.splice(i - 1, 0, item);
+                        layers(next);
+                      }
+                    : undefined
+                }
+              />
+            ))}
+          </details>
         </section>
       </aside>
     </div>

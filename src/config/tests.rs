@@ -300,3 +300,41 @@ fn wled_binding_requires_one_matching_rgb_fixture() -> Result<()> {
     assert!(saved.apply(json!({"devices":[device,duplicate]})).is_err());
     Ok(())
 }
+
+#[test]
+fn music_levels_inherit_validate_and_persist() -> Result<()> {
+    let old = Settings::default();
+    assert_eq!(old.lighting.levels(true), old.lighting.levels(false));
+    let next = old.apply(json!({"lighting":{"musicLevels":{"brightness":0.0,"dynamics":0.8}}}))?;
+    assert!(
+        next.apply(json!({"lighting":{"musicLevels":{"brightness":1.1}}}))
+            .is_err()
+    );
+    let saved: Settings = serde_json::from_value(json!(next))?;
+    assert_eq!(saved.lighting.levels(false), old.lighting.levels(false));
+    assert_eq!(
+        saved.lighting.levels(true),
+        Levels {
+            brightness: 0.,
+            dynamics: 0.8
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn live_choices_validate_and_round_trip() -> Result<()> {
+    let settings=Settings::default().apply(json!({"lighting":{"movieStyle":"aurora","spectrumLayout":"waterfall","favoriteStyles":["echo","relief"],"favoritePalettes":["Lagoon","Ember"]}}))?;
+    let restored: Settings = serde_json::from_value(serde_json::to_value(&settings)?)?;
+    assert_eq!(restored.lighting, settings.lighting);
+    for invalid in [
+        json!({"favoriteStyles":["studio"]}),
+        json!({"favoriteStyles":["flow","flow"]}),
+        json!({"favoritePalettes":["unknown"]}),
+        json!({"favoritePalettes":["Frost","Frost"]}),
+        json!({"spectrumLayout":"bad"}),
+    ] {
+        assert!(settings.apply(json!({"lighting":invalid})).is_err());
+    }
+    Ok(())
+}

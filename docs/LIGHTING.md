@@ -97,6 +97,10 @@ Firelight uses changing warm regions to produce a softer local accent. Two flame
 
 ### Still pictures
 
+For Halo, Flow and Aurora, estimate cadence from successive distinct frame timestamps. Give each new interval 25% weight and reset on a source, analysis revision or picture geometry change or a gap above 250 ms. At estimated intervals of at least 80 ms, spread the expected exponential change of base brightness and Oklab color evenly across that interval. Start on the current tick. For a constant target this reaches the same endpoint as ordinary smoothing, then continues exponentially if the next frame is late. Cuts bypass the ramp. Classic, fixed lights and music keep their existing timing.
+
+Movie Aurora follows each emitter’s natural sample and a second tint derived from the screen palette weighted by area. A shared, curved field in room coordinates blends the two tints and varies brightness above the floor. The field stops on still frames. Fixed lights bypass it. Movie Aurora requires no music input.
+
 Hold base color and intensity targets within a [still interval](VISION.md#still-picture-detection). The engine continues smoothing toward those targets. A picture change, new settings or live lighting adjustment permits resampling immediately. Motion accents and flash envelopes remain independent. Inspect the active virtual output using [Light stability](PERFORMANCE.md#light-stability).
 
 ## Scene-driven texture

@@ -269,3 +269,32 @@ async fn video_standby_wakes_on_frames_and_respects_manual_off() -> Result<()> {
     }).await??;
     Ok(())
 }
+
+#[tokio::test]
+async fn smart_home_edits_music_without_dimming_movies() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("settings.json");
+    let settings = Settings::default().apply(json!({
+        "input":{"mode":"music","server":"127.0.0.1"},
+        "lighting":{"musicLevels":{"brightness":0.41,"dynamics":0.24}}
+    }))?;
+    let movie = settings.lighting.levels(false);
+    let (_api, shutdown, _, _providers, controls) = router(
+        path.clone(),
+        config::lock(&path)?,
+        settings,
+        "127.0.0.1:8080".parse()?,
+        None,
+        crate::output::setup::Setup::new(dir.path().join("hue"), false)?,
+    );
+    let updates = controls.subscribe();
+    assert_eq!(updates.borrow().brightness, 0.41);
+    let state = controls.apply(Command::Brightness(0.13)).await?;
+    assert_eq!(state.brightness, 0.13);
+    assert_eq!(state.dynamics, 0.24);
+    let saved: Settings = serde_json::from_slice(&std::fs::read(path)?)?;
+    assert_eq!(saved.lighting.levels(false), movie);
+    assert_eq!(saved.lighting.levels(true).brightness, 0.13);
+    shutdown.send_replace(true);
+    Ok(())
+}

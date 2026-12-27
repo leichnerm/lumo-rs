@@ -518,6 +518,20 @@ impl Default for ResponseTuning {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Lighting {
     #[serde(default)]
+    pub music_levels: Option<Levels>,
+    #[serde(default)]
+    pub music_per_track: studio::PerTrack,
+    #[serde(default)]
+    pub spectrum_layout: SpectrumLayout,
+    #[serde(default)]
+    pub favorite_styles: Vec<MusicEffect>,
+    #[serde(default)]
+    pub favorite_palettes: Vec<String>,
+    #[serde(default)]
+    pub movie_style: MovieStyle,
+    #[serde(default = "lagoon")]
+    pub music_colors: [[u8; 3]; 2],
+    #[serde(default)]
     pub algorithms: Algorithms,
     pub mode: ColorMode,
     pub brightness: f64,
@@ -613,6 +627,13 @@ impl Default for Settings {
                 .collect(),
             },
             lighting: Lighting {
+                music_levels: None,
+                music_per_track: studio::PerTrack::Off,
+                spectrum_layout: SpectrumLayout::Bars,
+                favorite_styles: vec![],
+                favorite_palettes: vec![],
+                movie_style: MovieStyle::Classic,
+                music_colors: lagoon(),
                 algorithms: Algorithms::default(),
                 mode: ColorMode::Cinematic,
                 brightness: 0.7,
@@ -942,9 +963,48 @@ impl Settings {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Levels {
+    pub brightness: f64,
+    pub dynamics: f64,
+}
+
+impl Input {
+    pub fn uses_music_levels(&self, playing: bool) -> bool {
+        self.mode == InputMode::Music || (self.mode == InputMode::Auto && playing)
+    }
+}
+
 impl Lighting {
+    pub fn levels(&self, music: bool) -> Levels {
+        self.music_levels.filter(|_| music).unwrap_or(Levels {
+            brightness: self.brightness,
+            dynamics: self.dynamics,
+        })
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
+        if self.favorite_styles.len() > 6
+            || self
+                .favorite_styles
+                .iter()
+                .enumerate()
+                .any(|(i, f)| !f.is_room() || self.favorite_styles[..i].contains(f))
+        {
+            bail!("Favorite styles must be distinct Live music styles");
+        }
+        if self.favorite_palettes.len() > studio::CATALOG.len()
+            || self.favorite_palettes.iter().enumerate().any(|(i, name)| {
+                !studio::CATALOG.iter().any(|r| r.scheme == *name)
+                    || self.favorite_palettes[..i].contains(name)
+            })
+        {
+            bail!("Favorite palettes must be distinct built-in palettes");
+        }
         for (field, value, max) in [
+            ("musicLevels.brightness", self.levels(true).brightness, 1.),
+            ("musicLevels.dynamics", self.levels(true).dynamics, 1.),
             ("brightness", self.brightness, 1.),
             ("immersion", self.immersion, 1.),
             ("dynamics", self.dynamics, 1.),
@@ -1107,7 +1167,46 @@ pub enum InputMode {
 pub enum MusicEffect {
     #[default]
     Smooth,
+    Halo,
+    Flow,
+    Echo,
+    Aurora,
+    Relief,
+    Stage,
     Pulse,
     Spectrum,
     Studio,
+}
+
+impl MusicEffect {
+    pub fn is_room(self) -> bool {
+        matches!(
+            self,
+            Self::Halo | Self::Flow | Self::Echo | Self::Relief | Self::Stage | Self::Aurora
+        )
+    }
+}
+
+fn lagoon() -> [[u8; 3]; 2] {
+    [[18, 235, 156], [122, 83, 246]]
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MovieStyle {
+    #[default]
+    Classic,
+    Halo,
+    Flow,
+    Aurora,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SpectrumLayout {
+    #[default]
+    Bars,
+    Mirror,
+    Radial,
+    Waterfall,
 }
