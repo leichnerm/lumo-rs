@@ -1,7 +1,9 @@
 mod effects;
 mod mapping;
+pub mod music;
 pub(crate) mod stability;
 mod strip;
+pub(crate) mod studio;
 
 use std::{
     collections::HashMap,
@@ -42,6 +44,7 @@ pub struct LightOutput {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Output {
+    music: Option<studio::Meter>,
     revision: u64,
     generation: Option<u64>,
     sequence: Option<u64>,
@@ -107,6 +110,8 @@ impl Output {
 
 #[derive(Default)]
 struct Engine {
+    player: Option<studio::Player>,
+    audio: Option<crate::music::Features>,
     lights: HashMap<String, strip::Group>,
     last_tick: Option<Instant>,
     input: Option<(u64, u64, u64, u64)>,
@@ -376,6 +381,14 @@ impl Engine {
         if off {
             self.lights.clear();
         }
+        let studio_mode = settings.input.effect == crate::config::MusicEffect::Studio;
+        if let Some(audio) = self.audio {
+            self.player
+                .get_or_insert_default()
+                .advance(now, dt, audio, settings);
+        } else {
+            self.player = None;
+        }
         let mut lights = Vec::with_capacity(settings.room.lights.len());
         let l = &settings.lighting;
         let r = &l.response;
@@ -410,13 +423,31 @@ impl Engine {
                     .advance(dt, scene.as_ref().unwrap().events.activity, dynamics);
             }
             let texture = group.texture;
+            let fixture = light;
             lights.push(group.render(light, |lamp, light, index| {
                 if let Some(scene) = &scene
                     && ((refresh && !hold_base) || tuning_changed)
                 {
                     lamp.sample(settings, light, scene, textured && levels.waves > 0.);
                 }
-                let live = scene.is_some() && l.brightness > 0.;
+                let music_only = self.audio.is_some() && scene.is_none();
+                let studio = self
+                    .player
+                    .as_ref()
+                    .filter(|_| studio_mode && !matches!(light.mapping, Mapping::Fixed { .. }));
+                let composition =
+                    studio.map(|player| player.target(settings, fixture, light, index));
+                if music_only && let Some(result) = composition {
+                    (lamp.target, lamp.intensity) = result;
+                } else if let Some(audio) = self.audio.filter(|_| music_only) {
+                    (lamp.target, lamp.intensity) = music::target(
+                        &audio,
+                        settings,
+                        light,
+                        now.saturating_duration_since(started).as_secs_f32(),
+                    );
+                }
+                let live = (scene.is_some() || music_only) && l.brightness > 0.;
                 let flashes = live
                     && l.flashes
                     && light.overrides.flashes.unwrap_or(true)
@@ -442,12 +473,21 @@ impl Engine {
                         lamp.pulse = Some((now, peak.max(lamp.envelope(now, r))));
                     }
                 }
-                let target = if live { lamp.intensity } else { 0. };
+                let mut target = if live { lamp.intensity } else { 0. };
+                if !music_only
+                    && !matches!(light.mapping, Mapping::Fixed { .. })
+                    && let Some(audio) = self.audio
+                {
+                    let (_, level) = music::energy(&audio, settings, light);
+                    target *= 0.45 + 0.55 * composition.map_or(level, |v| v.1);
+                }
                 let base_tau = time_constant(light.overrides.dynamics.unwrap_or(l.dynamics));
                 let tau = if off || l.brightness == 0. {
                     0.
                 } else if !live {
                     0.28
+                } else if composition.is_some() && dynamics > 0. {
+                    base_tau.min(0.055)
                 } else if target >= lamp.base {
                     r.attack.map_or(base_tau, |v| v as f32)
                 } else {
@@ -494,7 +534,18 @@ impl Engine {
                 let base_enabled =
                     l.algorithms.base_colors || matches!(light.mapping, Mapping::Fixed { .. });
                 let brightness = if base_enabled { lamp.base } else { 0. };
-                let flash = (lamp.envelope(now, r)
+                let pulse = self
+                    .audio
+                    .and_then(|a| a.pulse)
+                    .filter(|_| {
+                        flashes && settings.input.effect == crate::config::MusicEffect::Pulse
+                    })
+                    .map_or(0., |(t, strength)| {
+                        strength
+                            * dynamics
+                            * (-seconds(now.saturating_duration_since(t)) / 0.16).exp()
+                    });
+                let flash = (lamp.envelope(now, r).max(pulse)
                     * r.flash_gain as f32
                     * l.brightness as f32
                     * light.overrides.gain.unwrap_or(1.) as f32)
@@ -553,6 +604,7 @@ impl Engine {
                 .retain(|id, _| settings.room.lights.iter().any(|light| &light.id == id));
         }
         Output {
+            music: self.player.as_ref().and_then(studio::Player::meter),
             revision: settings.revision,
             generation: input.map(|id| id.0),
             sequence: input.map(|id| id.1),
@@ -682,11 +734,11 @@ impl Identification {
 }
 
 pub fn start(
-    vision: Vision,
-    settings: watch::Receiver<Arc<Settings>>,
+    mut vision: Vision,
+    mut settings: watch::Receiver<Arc<Settings>>,
     preview: watch::Receiver<Option<Preview>>,
     identify: watch::Receiver<Option<Identification>>,
-    capture: watch::Receiver<CaptureStatus>,
+    mut inputs: music::Inputs,
     mut shutdown: watch::Receiver<bool>,
     metrics: Arc<crate::performance::Metrics>,
 ) -> watch::Receiver<Option<Arc<Output>>> {
@@ -697,10 +749,16 @@ pub fn start(
         let mut engine = Engine::default();
         let mut timer = tokio::time::interval(Duration::from_secs_f64(1. / 60.));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut coordinator = music::Coordinator::default();
+        let mut parked = false;
         loop {
             tokio::select! {
                 _ = shutdown.changed() => return,
-                _ = timer.tick() => {},
+                res = inputs.command.changed() => if res.is_err(){return;},
+                res = settings.changed() => if res.is_err(){return;},
+                res = inputs.audio.changed(), if parked => if res.is_err(){return;},
+                changed = vision.changed(), if parked => if !changed{return;},
+                _ = timer.tick(), if !parked => {},
             }
             let settings = settings.borrow().clone();
             let now = Instant::now();
@@ -713,8 +771,47 @@ pub fn start(
                 .map(|preview| preview.settings.clone());
             let editing = adjustment.is_some();
             let settings = adjustment.unwrap_or(settings);
-            let capture = capture.borrow().clone();
-            let scene = vision.current(settings.revision);
+            let mut capture = inputs.capture.borrow().clone();
+            let mut scene = vision.current(settings.revision);
+            let audio = *inputs.audio.borrow_and_update();
+            let command = *inputs.command.borrow();
+            let video = scene.as_ref().is_some_and(|s| {
+                s.generation == capture.generation
+                    && ((capture.state == "streaming"
+                        && now.saturating_duration_since(s.received) < MAX_SCENE_AGE)
+                        || (capture.state == "ended" && !settings.input.automatic_standby))
+            });
+            let activity = coordinator.update(now, settings.input, command, audio, video);
+            inputs.status.send_if_modified(|old| {
+                let changed = *old != activity;
+                *old = activity;
+                changed
+            });
+            let was_parked = parked;
+            parked = !activity.processing_active;
+            if parked
+                && was_parked
+                && sender
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|o: &Arc<Output>| o.revision == settings.revision)
+            {
+                continue;
+            }
+            if parked || was_parked {
+                engine = Engine::default();
+                timer.reset();
+            }
+            if parked
+                || !activity.video_active
+                    && (activity.music_active || settings.input.automatic_standby)
+            {
+                scene = None;
+                capture.state = if parked { "off" } else { "waiting" };
+            } else if command.running && settings.input.mode == crate::config::InputMode::Music {
+                capture.state = "waiting";
+            }
+            engine.audio = activity.music_active.then_some(audio.features);
             let received = scene.as_ref().map(|s| s.received);
             let tick = Instant::now();
             let mut output = engine.tick(tick, &settings, scene, &capture, started);
@@ -744,7 +841,9 @@ pub fn start(
             }
             let ms = output.tick_ms;
             sender.send_replace(Some(output));
-            metrics.lighting(ms, received.filter(|_| first).map(|t| t.elapsed()), sample);
+            if !parked {
+                metrics.lighting(ms, received.filter(|_| first).map(|t| t.elapsed()), sample);
+            }
         }
     });
     receiver

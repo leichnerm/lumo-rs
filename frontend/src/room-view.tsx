@@ -17,6 +17,8 @@ export type View = "Orbit" | "Top" | "Front" | "Side";
 
 export type RoomViewProps = {
   room: Room;
+  speakers?: import("./studio").Speaker[];
+  wave?: {speed:number};
   view: View;
   background: number;
   playing: boolean;
@@ -67,7 +69,8 @@ function Scene(props: RoomViewProps & { onTap: (id: string, time: number, extend
   const orbit = useRef<OrbitControls | null>(null);
   const anchor = useMemo(() => new Group(), []);
   const primary = room.lights.find((light) => props.editing && light.id === props.selected[0]);
-  const position = primary ? add(primary.position, room.tv.center) : undefined;
+  const speaker = props.editing && props.selected[0]?.startsWith("@") ? props.speakers?.[Number(props.selected[0].slice(1))] : undefined;
+  const position = speaker ? speaker.position : primary ? add(primary.position, room.tv.center) : undefined;
   const glow = useMemo(() => {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 64;
@@ -104,6 +107,25 @@ function Scene(props: RoomViewProps & { onTap: (id: string, time: number, extend
       </mesh>
       <Screen key={props.generation} size={[tw, th]} playing={props.playing} weights={props.weights} onReady={props.onScreenReady} />
     </group>
+    {props.speakers?.map((item,i) => <group key={i} position={item.position}>
+      <group onClick={event => {
+        if (!props.editing || !props.wave || event.delta>5) return;
+        event.stopPropagation();
+        props.onSelect("@"+i,false);
+      }}>
+        <mesh><boxGeometry args={[0.24,0.46,0.21]} /><meshStandardMaterial color={speaker===item?"#429d89":"#252d39"} /></mesh>
+        {[-0.075,0.118].map((y,j)=><group position={[0,y,0.107]} key={y}>
+          <mesh><circleGeometry args={[j?0.048:0.091,32]}/><meshBasicMaterial color="#11161b" /></mesh>
+          <mesh><ringGeometry args={j?[0.038,0.042,32]:[0.077,0.084,32]}/><meshBasicMaterial color="#a8e6cb" /></mesh>
+        </group>)}
+      </group>
+      {props.wave && props.wave.speed>0 && props.output?.music?.beats.slice(0,5).map((age,k)=>{
+        const radius=age*3*props.wave!.speed;
+        return radius>0 && radius<Math.hypot(w,h,d) && <mesh key={k} rotation={props.view==="Front"?[0,0,0]:props.view==="Side"?[0,Math.PI/2,0]:[-Math.PI/2,0,0]} raycast={()=>{}}>
+          <ringGeometry args={[radius,radius+0.035,96]}/><meshBasicMaterial color="#86ffe0" transparent opacity={0.45/(1+radius*0.35)} depthWrite={false} side={DoubleSide}/>
+        </mesh>;
+      })}
+    </group>)}
     {room.lights.map((light, index) => {
       const current = props.output?.lights.find((state) => state.id === light.id);
       const brightness = current?.brightness ?? 0;
@@ -136,9 +158,9 @@ function Scene(props: RoomViewProps & { onTap: (id: string, time: number, extend
         </mesh>}
       </group>;
     })}
-    {props.editing && primary && position && <>
+    {props.editing && (primary || speaker) && position && <>
       <primitive object={anchor} />
-      <Gizmo rotation={props.rotate ? primary.strip : undefined} anchor={anchor} orbit={orbit} position={position} id={primary.id} center={room.tv.center}
+      <Gizmo rotation={props.rotate ? primary?.strip : undefined} anchor={anchor} orbit={orbit} position={position} id={props.selected[0]} center={speaker ? [0,0,0] : room.tv.center}
         onDragStart={props.onDragStart} onDrag={props.onDrag} onDragEnd={props.onDragEnd} onDragCancel={props.onDragCancel} />
     </>}
   </>;

@@ -1,3 +1,4 @@
+import { MusicStudio } from "./music-studio";
 import { Devices } from "./devices";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -51,6 +52,7 @@ function App() {
         <a className="brand" href="#live"><span className="mark" aria-hidden="true" /> Lumo</a>
         <nav className="workspace-nav" aria-label="Main navigation">
           <a href="#live" aria-current={isWorkspace ? "page" : undefined}>Workspace</a>
+          <a href="#music" aria-current={page === "Music" ? "page" : undefined}>Music Studio</a>
           <a href="#devices" aria-current={page === "Devices" ? "page" : undefined}>Devices</a>
           <a href="#camera" aria-current={page === "Camera" ? "page" : undefined}>Camera</a>
           <a href="#inspector" aria-current={page === "Inspector" ? "page" : undefined}>Inspector</a>
@@ -61,9 +63,13 @@ function App() {
             <a className="telemetry" href="#inspector" aria-label="Open performance diagnostics">
               {status.fps.toFixed(1)} fps{status.latencyMs != null && ` · ${status.latencyMs.toFixed(1)} ms`}
             </a>}
-          <span className="connection" role="status" data-warning={connection !== "online" || status?.state !== "streaming"}>
+          <span className="connection" role="status" data-warning={connection !== "online" || (!status?.musicActive && status?.state !== "streaming")}>
             {connection === "online"
-              ? status?.state === "streaming" ? "Live" : status ? captureStates[status.state] : "Connected"
+              ? status?.powerState === "standby" ? "Standby"
+              : status?.powerState === "draining" ? "Fading"
+              : status?.musicActive ? status.videoActive ? "Hybrid" : "Music"
+              : status?.desiredRunning && settings?.input.mode === "music" ? "Waiting for music"
+              : status?.state === "streaming" ? "Live" : status ? captureStates[status.state] : "Connected"
               : connection === "offline" ? "Reconnecting" : "Connecting"}
           </span>
           <label className="power toolbar-power">
@@ -79,6 +85,7 @@ function App() {
           <h1>{page === "Camera" && <a className="room-return" href="#room">Back to Room →</a>}{isWorkspace ? "Workspace" : page}</h1>
           {error && <p className="error" role="alert">{error}</p>}
           {settings && status ? (
+            page === "Music" ? <MusicStudio settings={settings} status={status} online={connection === "online"} /> :
             page === "Devices" ? <Devices settings={settings} online={connection === "online"} /> :
             page !== "Camera" ? <RoomWorkspace settings={settings} status={status} online={connection === "online"}
               mode={page} section={inspectorSection(hash)}
@@ -92,7 +99,7 @@ function App() {
               <div className="camera-setup">
                 <div>
                   <ImageSettings key={JSON.stringify(settings.analysis)} settings={settings} online={connection === "online"} />
-                  <SourceForm key={JSON.stringify(settings.source)} settings={settings} online={connection === "online"} />
+                  <SourceForm key={JSON.stringify([settings.source, settings.input])} settings={settings} online={connection === "online"} />
                   <CaptureStatus status={status} online={connection === "online"} />
                 </div>
                 {!isNetwork(settings.source) && <AutoCalibration settings={settings} online={connection === "online"} />}
@@ -122,8 +129,9 @@ function SourcePicker({ settings, online }: { settings?: Settings; online: boole
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const source = settings?.source;
-  const pattern = source?.kind === "synthetic" ? source.pattern : "";
-  const sourceLabel = source?.kind === "file" ? source.path.split(/[\\/]/).at(-1) || "Local video"
+  const music = settings?.input.mode === "music";
+  const pattern = !music && source?.kind === "synthetic" ? source.pattern : "";
+  const sourceLabel = music ? "Music Assistant" : source?.kind === "file" ? source.path.split(/[\\/]/).at(-1) || "Local video"
     : source ? sourceNames[source.kind] : "Select source";
 
   async function select(value: string) {
@@ -136,7 +144,7 @@ function SourcePicker({ settings, online }: { settings?: Settings; online: boole
     }
     setSaving(true);
     try {
-      await saveSource(settings.revision, { kind: "synthetic", pattern: value });
+      await saveSource(settings.revision, { kind: "synthetic", pattern: value }, { ...settings.input, mode: "video" });
     } catch (failure) {
       setError(message(failure));
     } finally {
@@ -158,15 +166,15 @@ function SourcePicker({ settings, online }: { settings?: Settings; online: boole
     <dialog ref={dialog} className="source-dialog" aria-label="Source settings"
       onClose={() => { if (!dialog.current?.open) setDialogOpen(false); }}>
       <button type="button" className="dialog-close" onClick={() => dialog.current?.close()}>Close</button>
-      {dialogOpen && settings && <SourceForm key={JSON.stringify(settings.source)} settings={settings} online={online}
+      {dialogOpen && settings && <SourceForm key={JSON.stringify([settings.source, settings.input])} settings={settings} online={online}
         onSaved={() => dialog.current?.close()} />}
     </dialog>
   </div>;
 }
 
-async function saveSource(revision: number, source: Source) {
+async function saveSource(revision: number, source: Source, input: Settings["input"]) {
   acceptSettings(await api<Settings>("config", "PATCH", {
-    expectedRevision: revision, changes: { source },
+    expectedRevision: revision, changes: { source, input },
   }));
 }
 
@@ -213,7 +221,7 @@ function ImageSettings({ settings, online }: { settings: Settings; online: boole
 function CaptureStatus({ status, online }: { status: Status; online: boolean }) {
   const hasFrame = online && (status.state === "streaming" || status.state === "ended");
   return <section className="surface info" aria-label="Capture status">
-    <p role="status">{captureStates[status.state]}</p>
+    <p role="status">{status.desiredRunning && status.state === "off" ? "Video capture is off" : captureStates[status.state]}</p>
     {hasFrame && (status.capture.width != null || status.capture.nominalFps != null) && <dl>
       {status.capture.width != null && status.capture.height != null &&
         <><dt>Source resolution</dt><dd>{status.capture.width} × {status.capture.height}</dd></>}
@@ -230,6 +238,9 @@ function CaptureStatus({ status, online }: { status: Status; online: boolean }) 
 
 function SourceForm({ settings, online, onSaved }: { settings: Settings; online: boolean; onSaved?: () => void }) {
   const [draft, setDraft] = useState(settings.source);
+  const [input, setInput] = useState(settings.input);
+  const status = useLumo(state => state.status);
+  const musicOnly = input.mode === "music";
   const [devices, setDevices] = useState<Device[]>([]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -238,7 +249,7 @@ function SourceForm({ settings, online, onSaved }: { settings: Settings; online:
   const [scanError, setScanError] = useState("");
   const kind = draft.kind;
   useEffect(() => {
-    if (!online || kind !== "camera") return;
+    if (!online || musicOnly || kind !== "camera") return;
     const controller = new AbortController();
     setScanning(true);
     setScanError("");
@@ -246,7 +257,7 @@ function SourceForm({ settings, online, onSaved }: { settings: Settings; online:
       .catch(() => { if (!controller.signal.aborted) setScanError("Could not list cameras."); })
       .finally(() => { if (!controller.signal.aborted) setScanning(false); });
     return () => controller.abort();
-  }, [online, kind, scan]);
+  }, [online, musicOnly, kind, scan]);
 
   function select(kind: Source["kind"]) {
     setError("");
@@ -263,7 +274,7 @@ function SourceForm({ settings, online, onSaved }: { settings: Settings; online:
     setSaving(true);
     setError("");
     try {
-      await saveSource(settings.revision, draft);
+      await saveSource(settings.revision, musicOnly ? settings.source : draft, input);
       onSaved?.();
     } catch (failure) {
       setError(message(failure));
@@ -277,6 +288,31 @@ function SourceForm({ settings, online, onSaved }: { settings: Settings; online:
   return <form className="surface controls source-form" onSubmit={save}>
     <h2>Source</h2>
     <fieldset disabled={!online || saving}>
+      <label>Input mode
+        <select value={input.mode} onChange={event => setInput({ ...input, mode: event.target.value as Settings["input"]["mode"] })}>
+          <option value="video">Video</option><option value="music">Music</option>
+          <option value="auto">Auto · prefer music</option><option value="hybrid">Hybrid · video and music</option>
+        </select>
+      </label>
+      <label><input type="checkbox" checked={input.automaticStandby}
+        onChange={event => setInput({ ...input, automaticStandby: event.target.checked })} /> Automatic standby</label>
+      {input.automaticStandby && <p>Pause processing when input stops and wake on a fresh signal. Manual Off disables wake.
+        {!musicOnly && (kind === "synthetic" || kind === "camera") && " A continuous video feed keeps processing active."}</p>}
+      {input.mode !== "video" && <>
+        <label>Music Assistant IPv4 address
+          <input type="text" required placeholder="192.168.1.42" value={input.server ?? ""}
+            onChange={event => setInput({ ...input, server: event.target.value.trim() || null })} />
+        </label>
+        <p>Legacy Sendspin uses an unencrypted connection on port 8927. Use only on a trusted LAN. After applying, group Lumo Room with your Sendspin player in Music Assistant.</p>
+        <label>Music effect
+          <select value={input.effect} onChange={event => setInput({ ...input, effect: event.target.value as Settings["input"]["effect"] })}>
+            <option value="smooth">Smooth</option><option value="pulse">Pulse</option><option value="spectrum">Spectrum</option><option value="studio" disabled={!settings.studio.layers.length}>Music Studio</option>
+          </select>
+        </label>
+        {input.effect === "pulse" && <p>Uses Flashes for rapid brightness changes. Avoid if sensitive to flashing lights.</p>}
+        {status && settings.input.server === input.server && <p role="status">Sendspin · {status.musicConnection}{status.musicActive ? " · Playing" : ""}</p>}
+      </>}
+      {!musicOnly && <>
       <label>Type <select value={kind} onChange={(event) => select(event.target.value as Source["kind"])}>
         {Object.entries(sourceNames).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
       </select></label>
@@ -317,9 +353,10 @@ function SourceForm({ settings, online, onSaved }: { settings: Settings; online:
         </label>)}
         <p>Manual exposure, focus and white balance are unavailable.</p>
       </>}
+      </>}
     </fieldset>
     {error && <p className="error" role="alert">{error}</p>}
-    <button disabled={!online || saving || JSON.stringify(draft) === JSON.stringify(settings.source)}>Apply source</button>
+    <button disabled={!online || saving || (JSON.stringify(input) === JSON.stringify(settings.input) && (musicOnly || JSON.stringify(draft) === JSON.stringify(settings.source)))}>Apply source</button>
   </form>;
 }
 

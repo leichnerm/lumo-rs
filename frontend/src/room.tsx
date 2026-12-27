@@ -53,7 +53,7 @@ export function RoomWorkspace({ settings, status, online, mode, section, lightin
   const primary = room.lights.find((light) => light.id === ids[0]);
   const singleStrip = ids.length === 1 && !!primary?.strip;
   const lights = room.lights.filter((light) => ids.includes(light.id));
-  const active = online && status.desiredRunning;
+  const active = online && status.processingActive;
   const editable = editing && online && !saving;
   const scene = useScene(status, online);
   const { output, weights } = useRoomPreview(active, editing && heatmap && !fullscreen && !draft && !preview && primary?.mapping.kind !== "fixed" ? primary?.id : undefined);
@@ -288,7 +288,7 @@ export function RoomWorkspace({ settings, status, online, mode, section, lightin
           {fullscreen ? "Exit preview" : "Fullscreen preview"}
         </button>
       </div>
-      <RoomViewport tvPreview={tvPreview} status={status} online={online} room={room} view={view} background={background}
+      <RoomViewport speakers={settings.studio.speakers} tvPreview={tvPreview} status={status} online={online} room={room} view={view} background={background}
         output={displayed} weights={editing && !fullscreen ? map : undefined}
         interaction={!fullscreen && editable && !preview?.error ? {
           editing: true, rotate: rotate && singleStrip, selected: ids, onSelect: select, onDragStart: startDrag, onDrag: moveDrag, onDragEnd: finishDrag,
@@ -395,7 +395,7 @@ export function RoomWorkspace({ settings, status, online, mode, section, lightin
         </form>
       </div>}
     </aside>
-    {mode === "Live" && <VirtualLights settings={settings} running={status.desiredRunning} output={current} />}
+    {mode === "Live" && <VirtualLights settings={settings} running={status.processingActive} output={current} />}
   </div>;
 }
 

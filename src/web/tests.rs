@@ -243,3 +243,29 @@ async fn smart_home_and_web_share_committed_controls() -> Result<()> {
     shutdown.send_replace(true);
     Ok(())
 }
+
+#[tokio::test]
+async fn video_standby_wakes_on_frames_and_respects_manual_off() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("config.json");
+    let settings=Settings::default().apply(json!({"input":{"automaticStandby":true},"source":{"kind":"file","path":directory.path().join("missing.mp4"),"looping":false}}))?;
+    let lock = config::lock(&path)?;
+    let setup = crate::output::setup::Setup::new(path.with_added_extension("hue"), false)?;
+    let (app, shutdown, mut output, _, controls) =
+        router(path, lock, settings, "127.0.0.1:8080".parse()?, None, setup);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        output.wait_for(|o|o.as_ref().is_some_and(|o|o.off)).await?;
+        let edit=request(Method::PATCH,"/api/config").header(header::CONTENT_TYPE,"application/json")
+          .body(Body::from(json!({"expectedRevision":1,"changes":{"source":{"kind":"synthetic","pattern":"solidColor"}}}).to_string()))?;
+        assert_eq!(app.clone().oneshot(edit).await?.status(),StatusCode::OK);
+        output.wait_for(|o|o.as_ref().is_some_and(|o|!o.off && o.lights.iter().any(|l|l.brightness>0.))).await?;
+        controls.apply(Command::Processing(false)).await?;
+        output.wait_for(|o|o.as_ref().is_some_and(|o|o.off)).await?;
+        assert!(tokio::time::timeout(Duration::from_millis(100),output.changed()).await.is_err());
+        controls.apply(Command::Processing(true)).await?;
+        output.wait_for(|o|o.as_ref().is_some_and(|o|!o.off)).await?;
+        shutdown.send_replace(true);
+        Ok::<(),anyhow::Error>(())
+    }).await??;
+    Ok(())
+}

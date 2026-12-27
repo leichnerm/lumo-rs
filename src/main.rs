@@ -4,6 +4,7 @@ mod color;
 mod config;
 mod lighting;
 mod matter;
+mod music;
 mod output;
 mod performance;
 pub mod smart_home;

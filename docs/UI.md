@@ -6,6 +6,12 @@ Build a locally served React application with TypeScript, Vite, Tailwind CSS, sh
 
 The sticky header groups navigation, active source, capture status and the accessible processing switch. Choose a test pattern directly from the source selector. Use Source settings for camera, local video and capture mode configuration. Selecting another test pattern saves the source without leaving the current view. The telemetry link shows measured capture FPS and processing latency while streaming and opens Inspector. On compact layouts the Inspector link remains available in the navigation. Distinguish requested On from unavailable hardware. Off is an explicit user action. A black picture never toggles it.
 
+### Automatic standby controls
+
+The header switch tracks requested power. **Standby** leaves wake armed and the room shows **Standby · Processing off**. Manual Off disarms wake. The header shows Music or Hybrid when the visualizer drives lighting.
+
+Use **Source settings** for [input mode](MUSIC.md#choosing-the-input), Automatic standby, the Music Assistant IPv4 address, connection status and effect. Choosing a test pattern directly from the header switches to Video. A running demo or continuously streaming camera keeps video present.
+
 See the [interface system](../.interface-design/system.md) for color, typography and spacing decisions.
 
 Load effective configuration and status before applying edits. Show live feedback during a gesture and persist after it ends. Surface saving, unsaved, connection loss and recovery states. Allow individual resets. Confirm full reset before restoring demo defaults. Reconnect to current state without replaying stale edits. Keep controls keyboard accessible with names, visible focus, values and units.
@@ -75,3 +81,7 @@ The Performance panel saves the analysis profile on selection. Show the rectifie
 ## Review scenarios
 
 Check the hardware-free demo, keyboard calibration, conflict between two tabs, phone Live controls, loss and restoration of the backend, unsupported camera controls, room editing with 16 lights and a fullscreen preview without editor overlays. Verify the [product journeys](PRODUCT.md#acceptance-journeys) before release.
+
+## Music Studio
+
+The Music Studio tab at `#music` combines the room viewport, spectrum meter, estimated tempo and [layer editor](MUSIC.md#music-studio). Live reflects backend output. Test edits speaker positions with the translation gizmo. Demo offers an isolated mixed fixture scene. Apply scene commits the draft with revision checking. Reload discards a stale draft when another client edits settings.

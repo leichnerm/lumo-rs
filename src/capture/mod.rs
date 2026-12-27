@@ -47,7 +47,7 @@ pub struct CaptureStatus {
 }
 
 impl CaptureStatus {
-    fn new(state: &'static str, generation: u64) -> Self {
+    pub(crate) fn new(state: &'static str, generation: u64) -> Self {
         Self {
             state,
             generation,
@@ -116,10 +116,10 @@ pub struct Capture {
 }
 
 impl Capture {
-    pub fn start(source: Source, metrics: Arc<Metrics>) -> Self {
+    pub fn start(source: Source, running: bool, metrics: Arc<Metrics>) -> Self {
         let queue = Arc::new(Mutex::new(Queue {
             source,
-            running: true,
+            running,
             shutdown: false,
             command: 0,
             generation: 0,
@@ -128,7 +128,10 @@ impl Capture {
             overwritten: 0,
             changed: watch::channel(0).0,
         }));
-        let (status, _) = watch::channel(CaptureStatus::new("starting", 0));
+        let (status, _) = watch::channel(CaptureStatus::new(
+            if running { "starting" } else { "off" },
+            0,
+        ));
         let (preview, _) = watch::channel(None);
         let status_tx = status.clone();
         let worker_queue = queue.clone();

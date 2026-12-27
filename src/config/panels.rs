@@ -76,3 +76,25 @@ impl Panels {
         true
     }
 }
+
+impl Panels {
+    // All tiles share a side length. Walk only shared edges, including cycles.
+    pub fn hops(&self) -> Vec<usize> {
+        let polygons: Vec<Vec<_>> = self.tiles.iter().map(|t| t.vertices().collect()).collect();
+        let mut hops = vec![usize::MAX; polygons.len()];
+        let mut queue = std::collections::VecDeque::from([0]);
+        hops[0] = 0;
+        while let Some(i) = queue.pop_front() {
+            for (j, p) in polygons.iter().enumerate() {
+                if hops[j] == usize::MAX
+                    && edges(&polygons[i])
+                        .any(|(a, b)| edges(p).any(|(c, d)| near(a, d) && near(b, c)))
+                {
+                    hops[j] = hops[i] + 1;
+                    queue.push_back(j);
+                }
+            }
+        }
+        hops
+    }
+}

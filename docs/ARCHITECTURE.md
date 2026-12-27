@@ -2,6 +2,8 @@
 
 One Rust 2024 Cargo package hosts the engine and embedded web application. Axum serves HTTP and WebSocket on Tokio. Serde handles JSON, tracing records structured events and rust-embed packages the Vite build. OpenCV bindings handle image processing. The browser owns Three.js rendering. A disconnected browser has no role in the engine clock.
 
+The experimental [standby coordinator](MUSIC.md#power-and-signal-detection) separates requested power from active work so input monitoring can restart a parked engine.
+
 ## Ownership and data flow
 
 ```mermaid

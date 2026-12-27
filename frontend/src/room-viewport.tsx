@@ -14,18 +14,19 @@ class ViewBoundary extends Component<{ children: ReactNode }, { failed: boolean 
   }
 }
 
-type Props = Pick<RoomViewProps, "room" | "view" | "background" | "output" | "weights"> & {
+type Props = Pick<RoomViewProps, "room" | "view" | "background" | "output" | "weights" | "speakers" | "wave"> & {
+  simulated?: boolean;
   status: Status;
   online: boolean;
   tvPreview: boolean;
   interaction?: RoomInteraction;
 };
 
-export function RoomViewport({ status, online, tvPreview, interaction = { editing: false }, ...view }: Props) {
+export function RoomViewport({ simulated, status, online, tvPreview, interaction = { editing: false }, ...view }: Props) {
   const [screenReady, setScreenReady] = useState(false);
   const [identifyError, setIdentifyError] = useState("");
   async function identify(id: string) {
-    if (!online || !status.desiredRunning) return;
+    if (simulated || !online || !status.processingActive) return;
     setIdentifyError("");
     try {
       await api(`lights/${encodeURIComponent(id)}/identify`, "POST");
@@ -33,8 +34,11 @@ export function RoomViewport({ status, online, tvPreview, interaction = { editin
       setIdentifyError("Could not identify the light. Double-tap to retry.");
     }
   }
-  const playing = online && status.desiredRunning && (status.state === "streaming" || status.state === "ended");
-  const screenStatus = !online ? "TV preview disconnected" : !status.desiredRunning ? "Processing is off"
+  const playing = online && status.processingActive && (status.state === "streaming" || status.state === "ended");
+  const screenStatus = simulated ? "Simulation · 120 BPM" : !online ? "TV preview disconnected" : !status.desiredRunning ? "Processing is off"
+    : status.powerState === "standby" ? "Standby · Processing off"
+    : status.musicActive && !status.videoActive ? "Music Assistant"
+    : status.state === "off" ? "Waiting for music"
     : status.state === "stalled" ? "Waiting for Tizen frames"
     : status.state === "starting" ? "Starting capture…" : !playing ? "TV source unavailable"
     : tvPreview && !screenReady ? "Waiting for TV preview…" : identifyError;

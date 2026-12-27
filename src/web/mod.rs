@@ -46,6 +46,8 @@ use crate::smart_home::{self, Command, Controls};
 struct App(Arc<Inner>);
 
 struct Inner {
+    input: watch::Sender<crate::music::Command>,
+    activity: watch::Receiver<lighting::music::Activity>,
     screens: watch::Receiver<Option<SocketAddr>>,
     hue: Arc<Mutex<crate::output::setup::Setup>>,
     path: PathBuf,
@@ -75,6 +77,8 @@ struct Snapshot {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Status {
+    #[serde(flatten)]
+    activity: lighting::music::Activity,
     flow_available: bool,
     desired_running: bool,
     state: &'static str,
@@ -86,8 +90,13 @@ struct Status {
 }
 
 impl Snapshot {
-    fn status(&self, capture: &CaptureStatus) -> Status {
+    fn status(&self, capture: &CaptureStatus, activity: lighting::music::Activity) -> Status {
         Status {
+            activity: if self.desired_running {
+                activity
+            } else {
+                Default::default()
+            },
             flow_available: cfg!(feature = "flow"),
             desired_running: self.desired_running,
             state: if self.desired_running {
@@ -132,7 +141,18 @@ pub fn router(
 ) {
     let (shutdown, shutdown_rx) = watch::channel(false);
     let metrics = Arc::new(crate::performance::Metrics::default());
-    let capture = Capture::start(settings.source.clone(), metrics.clone());
+    let (input, command) = watch::channel(crate::music::Command::new(
+        settings.input,
+        true,
+        Default::default(),
+    ));
+    let audio = crate::music::start(command.clone(), shutdown_rx.clone());
+    let (status, activity) = watch::channel(lighting::music::Activity::default());
+    let capture = Capture::start(
+        settings.source.clone(),
+        settings.input.mode != config::InputMode::Music,
+        metrics.clone(),
+    );
     let settings = Arc::new(settings);
     let (vision_settings, vision_rx) = watch::channel(settings.clone());
     let vision = Vision::start(
@@ -148,7 +168,12 @@ pub fn router(
         vision_rx.clone(),
         preview_rx,
         identify_rx,
-        capture.status.subscribe(),
+        lighting::music::Inputs {
+            command,
+            audio,
+            capture: capture.status.subscribe(),
+            status,
+        },
         shutdown_rx.clone(),
         metrics.clone(),
     );
@@ -166,6 +191,8 @@ pub fn router(
     managed.extend(setup.provider(vision_rx));
     let controls = watch::channel(snapshot.borrow().controls()).0;
     let app = App(Arc::new(Inner {
+        input,
+        activity,
         screens,
         hue: Arc::new(Mutex::new(setup)),
         path,
@@ -236,6 +263,7 @@ pub fn router(
         .route("/preview/corrected.jpg", get(corrected_jpeg))
         .route("/scene", get(scene))
         .route("/lights", get(lights))
+        .route("/studio/preview", post(studio_preview))
         .route("/lights/{id}/identify", post(identify_light))
         .route(
             "/lights/{id}/weights",
@@ -345,7 +373,7 @@ async fn get_status(State(app): State<App>) -> Json<Status> {
         app.0
             .snapshot
             .borrow()
-            .status(&app.0.capture.status.borrow()),
+            .status(&app.0.capture.status.borrow(), *app.0.activity.borrow()),
     )
 }
 
@@ -442,9 +470,7 @@ async fn save_change(
         .map_err(ApiError::internal)?
         .map_err(ApiError::internal)?;
         app.0.snapshot.send_modify(|snapshot| {
-            app.0
-                .capture
-                .configure(&next.source, snapshot.desired_running);
+            app.configure_inputs(&next, snapshot.desired_running);
             snapshot.settings = next.clone();
             app.0
                 .vision_settings
@@ -561,10 +587,23 @@ impl App {
         });
     }
 
+    fn configure_inputs(&self, settings: &Settings, running: bool) {
+        self.0.capture.configure(
+            &settings.source,
+            running && settings.input.mode != config::InputMode::Music,
+        );
+        self.0.input.send_if_modified(|cmd| {
+            let next = crate::music::Command::new(settings.input, running, *cmd);
+            let changed = *cmd != next;
+            *cmd = next;
+            changed
+        });
+    }
+
     fn set_running(&self, running: bool) {
         self.0.snapshot.send_if_modified(|snapshot| {
             let changed = snapshot.desired_running != running;
-            self.0.capture.configure(&snapshot.settings.source, running);
+            self.configure_inputs(&snapshot.settings, running);
             if !running {
                 self.0.identify.send_replace(None);
             }
@@ -607,7 +646,7 @@ async fn put_running(State(app): State<App>, Json(request): Json<Running>) -> Js
         app.0
             .snapshot
             .borrow()
-            .status(&app.0.capture.status.borrow()),
+            .status(&app.0.capture.status.borrow(), *app.0.activity.borrow()),
     )
 }
 
@@ -620,6 +659,7 @@ async fn events(State(app): State<App>, upgrade: WebSocketUpgrade) -> Response {
                 socket,
                 app.0.snapshot.subscribe(),
                 app.0.capture.status.subscribe(),
+                app.0.activity.clone(),
                 app.0.shutdown.clone(),
             )
         })
@@ -629,6 +669,7 @@ async fn stream(
     mut socket: WebSocket,
     mut updates: watch::Receiver<Snapshot>,
     mut capture: watch::Receiver<CaptureStatus>,
+    mut activity: watch::Receiver<lighting::music::Activity>,
     mut shutdown: watch::Receiver<bool>,
 ) {
     loop {
@@ -637,7 +678,7 @@ async fn stream(
         }
         let status = updates
             .borrow_and_update()
-            .status(&capture.borrow_and_update());
+            .status(&capture.borrow_and_update(), *activity.borrow_and_update());
         let payload = json!({ "version": 1, "type": "snapshot", "status": status }).to_string();
         let send = socket.send(Message::Text(payload.into()));
         tokio::select! {
@@ -655,6 +696,7 @@ async fn stream(
                     if update.is_err() { return; }
                     break;
                 }
+                update = activity.changed() => { if update.is_err(){return;} break; }
                 update = capture.changed() => {
                     if update.is_err() { return; }
                     break;
@@ -718,7 +760,9 @@ async fn identify_light(
     {
         return Err(ApiError(StatusCode::NOT_FOUND, "Light not found.".into()));
     }
-    if !snapshot.desired_running {
+    if !snapshot.desired_running
+        || snapshot.settings.input.automatic_standby && !app.0.activity.borrow().processing_active
+    {
         return Err(ApiError(StatusCode::CONFLICT, "Processing is off.".into()));
     }
     app.0.identify.send_replace(Some(lighting::Identification {
@@ -916,3 +960,29 @@ impl IntoResponse for ApiError {
 
 #[cfg(test)]
 mod tests;
+
+#[derive(Deserialize)]
+struct StudioPreview {
+    room: config::Room,
+    studio: config::studio::Studio,
+    time: f32,
+}
+async fn studio_preview(
+    State(app): State<App>,
+    Json(request): Json<StudioPreview>,
+) -> Result<Json<lighting::Output>, ApiError> {
+    let mut settings = Settings {
+        room: request.room,
+        studio: request.studio,
+        lighting: app.0.snapshot.borrow().settings.lighting.clone(),
+        ..Default::default()
+    };
+    settings.input.effect = config::MusicEffect::Studio;
+    settings
+        .validate()
+        .map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
+    Ok(Json(lighting::studio::preview(
+        &settings,
+        request.time.clamp(0., 86400.),
+    )))
+}

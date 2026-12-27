@@ -391,6 +391,10 @@ impl Vision {
         }
     }
 
+    pub async fn changed(&mut self) -> bool {
+        self.result.changed().await.is_ok()
+    }
+
     pub fn current(&self, revision: u64) -> Option<Arc<SceneState>> {
         let result = self.result.borrow().clone()?;
         let scene = &result.scene;

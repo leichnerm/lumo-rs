@@ -1,4 +1,4 @@
-export const pages = ["Live", "Devices", "Camera", "Room", "Inspector"] as const;
+export const pages = ["Live", "Devices", "Camera", "Room", "Music", "Inspector"] as const;
 export type Page = (typeof pages)[number];
 
 export const diagnostics = [

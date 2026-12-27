@@ -21,6 +21,10 @@ One local macOS service owns one active source, one TV, one saved room and one s
 
 The [Brio specification](https://secure.logitech.com/content/dam/logitech/en_eu/video-collaboration/pdf/brio-datasheet.pdf#page=2) lists 4K at 30 FPS and 1080p at 60 FPS. Offer only modes negotiated with the source within the service ceiling. Do not infer 4K60 support from the camera name.
 
+## Experimental extension
+
+[Music Assistant and automatic standby](MUSIC.md) adds an optional music input and signal-driven processing for video, music or both. Manual Off blocks automatic wake.
+
 ## Acceptance journeys
 
 1. **Explore without hardware.** Start with no config or camera. A moving test scene appears on the TV. Moving a lamp changes its sampled region and output. Switching to Fixed isolates the selected lamp.

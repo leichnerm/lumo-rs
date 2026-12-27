@@ -454,14 +454,20 @@ impl Drop for Session<'_> {
         let app = &self.0.0;
         app.target.stage.send_replace(Stage::Anchors);
         let state = app.snapshot.borrow();
-        app.capture
-            .configure(&state.settings.source, state.desired_running);
+        app.capture.configure(
+            &state.settings.source,
+            state.desired_running && state.settings.input.mode != crate::config::InputMode::Music,
+        );
     }
 }
 
 fn check(app: &App, revision: u64) -> Result<(), ApiError> {
     let state = app.0.snapshot.borrow();
-    if state.settings.revision != revision || !state.desired_running || *app.0.shutdown.borrow() {
+    if state.settings.revision != revision
+        || state.settings.input.mode == crate::config::InputMode::Music
+        || !state.desired_running
+        || *app.0.shutdown.borrow()
+    {
         return Err(ApiError(
             StatusCode::CONFLICT,
             "Settings or processing changed. Retry calibration.".into(),
@@ -589,7 +595,10 @@ async fn measure(app: &App, revision: u64, source: &Source) -> Result<Trial, Api
     check(app, revision)?;
     {
         let state = app.0.snapshot.borrow();
-        if state.settings.revision != revision || !state.desired_running {
+        if state.settings.revision != revision
+            || state.settings.input.mode == crate::config::InputMode::Music
+            || !state.desired_running
+        {
             return Err(failed("Camera changed."));
         }
         app.0.capture.configure(source, true);

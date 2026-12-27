@@ -156,6 +156,27 @@ The shared 3D toolbar can stop TV frame requests independently of light updates.
 - [x] Add local Hue discovery, button pairing, area selection, editable bindings and removal through the UI. See the Hue UI delivery log.
 - [ ] On a physical bridge verify pinned HTTPS pairing, channel mapping with a split scene, Off, restart, interrupted connectivity and shutdown. Measure delivered frame rate and physical latency separately.
 
+### Music Studio
+
+- [x] Add speaker origins, spatial beat waves, low-band fallback, estimated tempo and panel adjacency. [Engine tests](../src/lighting/studio.rs) verify travel time, suppression, persistence, tempo and panel shortcuts. [Sendspin loopback](../src/music.rs) checks bass-triggered lighting, fade and standby.
+- [x] Add Studio controls and simulation. [Frontend tests](../frontend/test/studio.test.mjs) cover recipe coverage and placement. The [smoke test](../scripts/studio-smoke.mjs) passed on all ten presets at two times with two points and 441 addressable elements. Live power stayed in standby during the local test.
+- [ ] Check the speaker gizmo and responsive editor in a browser. Verify beat accuracy and spatial timing on WiiM Amp Ultra with physical lights, including large arrays.
+
+### Experimental Music Assistant and automatic standby
+
+Follow the [input and power design](MUSIC.md). Video standby works independently of Sendspin.
+
+- [x] Exercise all 16 input combinations, manual priority, signal expiry, pause, recovery and future samples in the [isolated standby model](../tests/standby.rs). Five tests passed with a simulated clock.
+- [x] Confirm Music Assistant 2.11.2 negotiates `visualizer@v1` with the [Node probe](../scripts/sendspin-probe.mjs) on a trusted LAN.
+- [x] Verify grouped playback with the [watch probe](../README.md#music-assistant-experiments) in legacy mode. After manual grouping, the first observed stream ended with 230 loudness, 229 spectrum, 24 peak and zero beat messages. A second stream started on the same connection. Counts use binary type IDs only. Payload decoding, timing, beat availability and the cause of the restart remain unverified.
+- [x] Confirm WiiM Amp Ultra playback and grouping by user report after Squeezelite setup. The second probe stream ended after 3,736 loudness, 3,735 spectrum, 392 peak and zero beat messages (differences between cumulative counters). The probe cannot identify the audio endpoint or attribute these counts to a specific player. Physical light synchronization remains untested.
+- [x] Connect standby to the lighting task. The [loopback test](../src/music.rs) drives the real WebSocket client, checks asymmetric spectrum lighting, stream end, fade and a parked output channel. The [video test](../src/web/tests.rs) checks automatic wake from missing input, manual Off and rearming.
+- [x] Validate the Rust visualizer with Music Assistant 2.11.2. During reported WiiM Amp Ultra playback the test room received timed data and eight successive API samples showed changing, distinct brightness values across four virtual points. The clock estimate is provisional. [Coordinator tests](../src/lighting/music.rs) cover Auto priority and Hybrid fallback.
+- [x] Add source settings, effective activity status and Smooth, Pulse and Spectrum. Rust formatting, strict Clippy and the full test rerun passed (92 passed, one ignored). One earlier concurrent run failed the existing UDP socket test. Frontend type checks, 12 tests and production build passed.
+- [ ] Verify desktop and phone interaction, idle counters, stream seek and restart, clock drift and simultaneous video and music on real devices.
+
+Pending device checks — verify TV standby and wake, camera reconnect, provider stop policies and physical synchronization.
+
 ## 7 Stabilization
 
 - [x] Run formatting, lint, Rust unit and integration tests, frontend type checks, tests and production build. Record exact commands.

@@ -136,6 +136,7 @@ node scripts/foundation-smoke.mjs target/release/lumo "$video"
 | [Vision](docs/VISION.md) | Implement calibration, scene analysis and test signals |
 | [Lighting](docs/LIGHTING.md) | Map scene data to timed RGB output |
 | [UI](docs/UI.md) | Build and review the control pages |
+| [Music Assistant and standby](docs/MUSIC.md) | Review experimental music modes, automatic wake and idle behavior |
 | [Roadmap](docs/ROADMAP.md) | Track dependencies, tests and release evidence |
 | [Future](docs/FUTURE.md) | Find deferred features and extension points |
 | [Contributor instructions](AGENTS.md) | Resume implementation in a new session |
@@ -385,3 +386,45 @@ nonzero value seen in this process, defaulting to 100%. Immersion still needs
 Flashes enabled in Lumo. Absolute level commands apply immediately. Continuous
 dimming and timed transitions are unsupported. The controller can send a
 combined brightness and power command to turn on processing.
+
+## Music Assistant and automatic standby (experimental)
+
+1. Open the source selector in the header and choose **Source settings…**. Select **Music** to stop video capture, **Auto** to prioritize music or **Hybrid** to modulate video lighting with music. **Video** disables Sendspin.
+2. Enter the private IPv4 address of the Music Assistant host without a port. Use a trusted LAN only. This experimental client opens an unencrypted legacy WebSocket on port 8927, with no pairing or API token. Leave the server's security policy intact if it refuses legacy connections.
+3. Choose **Smooth** for gradual color changes, **Spectrum** to map low to high frequencies from left to right, or **Pulse** for beat and peak accents. Pulse respects Flashes and can produce rapid flashes. Avoid Pulse if sensitive to flashing lights.
+4. Enable **Automatic standby** if desired and click **Apply source**. Leave Processing on. In Music Assistant group **Lumo Room** with a playing Sendspin player. On WiiM Amp Ultra enable Squeezelite in WiiM Home and add Squeezelite player support in Music Assistant. Use playback through Music Assistant. Direct streaming to the amplifier can bypass the visualizer.
+5. Check the header for Music, Hybrid or Standby. The 3D room and assigned outputs follow the same lighting engine. Configured hardware can respond immediately. Use an empty configuration to test virtual lights only.
+
+Standby leaves the requested switch on and stops lighting ticks until eligible input returns. Manual Off disables wake. Silent samples and fresh black frames count as signals. A running test pattern keeps video available in Auto and Hybrid. See [input selection and limitations](docs/MUSIC.md). The normal service needs no Node probe. Only run one Lumo Room instance per server because this experiment uses a fixed client ID.
+
+### Music Assistant experiments
+
+Run the [standby model](tests/standby.rs) with a deterministic clock. It exercises the proposed policy separately from the service.
+
+```sh
+cargo test --locked --test standby
+```
+
+On a trusted LAN with Node.js 22.16 or later, substitute the Music Assistant host for the example private address. The optional duration is in seconds (1–180, default 10).
+
+```sh
+node scripts/sendspin-probe.mjs 192.168.1.42 90
+```
+
+For manual grouping, replace the duration with `--watch`. The probe waits up to 10 seconds for role negotiation, then stays connected and retries transport failures. Stop it with Ctrl+C before starting another instance.
+
+```sh
+node scripts/sendspin-probe.mjs 192.168.1.42 --watch
+```
+
+This temporary diagnostic uses an unencrypted Sendspin WebSocket on port 8927. It advertises Lumo Probe as a visualizer. Join it to an active Sendspin audio group in Music Assistant during the run. The script prints role negotiation, stream transitions and aggregate binary message counts. A successful handshake alone does not confirm playback. The probe does not control playback, render lights or synchronize clocks. It needs no API token. Leave server security settings unchanged if the server refuses this connection.
+
+## Music Studio
+
+Open [Music Studio](http://127.0.0.1:8080/#music). **Demo** previews two point lights, two 120-LED strips, a 16 × 12 matrix and nine panels. **Test** uses your room with a synthetic 120 BPM signal. Select a speaker, drag its XYZ handles or enter its position in metres. **Apply scene** saves the layers and your room's speakers and selects Studio as the music effect. Choose Music, Auto or Hybrid in Source settings and group Lumo Room in Music Assistant. **Live** shows the actual output. Previewing a draft leaves the active scene running. See [layers and speaker waves](docs/MUSIC.md#music-studio).
+
+To check all presets against a local test instance with default lighting and no password, run the following command from the repository root. Replace 8080 with the active port. This does not save settings or send hardware commands.
+
+```sh
+node --experimental-strip-types scripts/studio-smoke.mjs 8080
+```

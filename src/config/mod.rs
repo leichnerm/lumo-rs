@@ -17,6 +17,10 @@ pub struct Settings {
     pub revision: u64,
     pub server: Server,
     pub source: Source,
+    #[serde(default)]
+    pub input: Input,
+    #[serde(default)]
+    pub studio: studio::Studio,
     pub calibration: Calibration,
     pub analysis: Analysis,
     pub room: Room,
@@ -322,6 +326,7 @@ pub struct PointLight {
 }
 
 pub mod panels;
+pub mod studio;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -568,6 +573,8 @@ impl Default for Settings {
                 port: 8080,
                 lan: true,
             },
+            input: Input::default(),
+            studio: Default::default(),
             source: Source::Synthetic {
                 pattern: Pattern::MovingObject,
             },
@@ -628,6 +635,17 @@ impl Source {
 
 impl Settings {
     pub fn validate(&self) -> Result<()> {
+        self.studio.validate(&self.room)?;
+        if self.input.mode != InputMode::Video && self.input.server.is_none() {
+            bail!("Select a Music Assistant server for music input");
+        }
+        if self
+            .input
+            .server
+            .is_some_and(|ip| !ip.is_private() && !ip.is_loopback())
+        {
+            bail!("Use a private or loopback IPv4 address for Music Assistant");
+        }
         match &self.source {
             Source::LumoUdp { tv_ip } if !tv_ip.is_private() && !tv_ip.is_loopback() => {
                 bail!("Use a private or loopback IPv4 address for the TV")
@@ -884,7 +902,14 @@ impl Settings {
         for key in object.keys() {
             if !matches!(
                 key.as_str(),
-                "source" | "calibration" | "analysis" | "room" | "lighting" | "devices"
+                "source"
+                    | "calibration"
+                    | "analysis"
+                    | "room"
+                    | "lighting"
+                    | "devices"
+                    | "input"
+                    | "studio"
             ) {
                 bail!("{key} cannot be edited through the API");
             }
@@ -1057,3 +1082,32 @@ pub fn save(path: &Path, settings: &Settings) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct Input {
+    pub mode: InputMode,
+    pub server: Option<Ipv4Addr>,
+    pub automatic_standby: bool,
+    pub effect: MusicEffect,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InputMode {
+    #[default]
+    Video,
+    Music,
+    Auto,
+    Hybrid,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MusicEffect {
+    #[default]
+    Smooth,
+    Pulse,
+    Spectrum,
+    Studio,
+}
